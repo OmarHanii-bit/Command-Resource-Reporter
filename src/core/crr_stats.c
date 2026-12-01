@@ -145,8 +145,10 @@ int crr_compute_ema(const double *values, size_t count, double alpha, double *ou
         if (!isfinite(values[i])) return -1;
     }
 
+    /* Seed the smoothed series with the first observation. */
     output[0] = values[0];
     for (size_t i = 1; i < count; ++i) {
+        /* Blend each new sample with the prior EMA; alpha controls responsiveness. */
         output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1];
     }
     return 0;
@@ -164,6 +166,7 @@ int crr_detect_zscore_outliers(const double *values,
 
     long double mean = 0.0L;
     long double squared_deviation_sum = 0.0L;
+    /* Welford updates compute the mean and variance accumulator stably in one pass. */
     for (size_t i = 0; i < count; ++i) {
         if (!isfinite(values[i])) return -1;
         long double value = (long double)values[i];
@@ -172,11 +175,13 @@ int crr_detect_zscore_outliers(const double *values,
         squared_deviation_sum += delta * (value - mean);
     }
 
+    /* Use Bessel's correction so the variance estimates the sample variance (n - 1). */
     double standard_deviation = (count > 1)
         ? sqrt((double)(squared_deviation_sum / (long double)(count - 1)))
         : 0.0;
     if (!isfinite(standard_deviation)) return -1;
 
+    /* Standardize each value; a zero-variance series has no detectable outliers. */
     for (size_t i = 0; i < count; ++i) {
         z_scores[i] = standard_deviation > 0.0
             ? (double)(((long double)values[i] - mean) / (long double)standard_deviation)
@@ -195,6 +200,7 @@ int crr_detect_threshold(const double *values,
     for (size_t i = 0; i < count; ++i) {
         if (!isfinite(values[i])) return -1;
     }
+    /* This is an absolute limit check: equality is considered a threshold hit. */
     for (size_t i = 0; i < count; ++i) {
         detected[i] = values[i] >= threshold;
     }

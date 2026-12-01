@@ -46,6 +46,7 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
                                    size_t count,
                                    double wall_time_threshold,
                                    bool threshold_is_custom) {
+    /* Pack all intermediate series into one allocation; analyze wall time only. */
     size_t workspace_size = count * (3 * sizeof(double) + 2 * sizeof(bool));
     double *workspace = (double*)malloc(workspace_size);
     if (!workspace) return -1;
@@ -59,6 +60,7 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
         wall_times[i] = runs[i].wall_time_sec;
     }
 
+    /* Each detector receives the original measurements, not another algorithm's output. */
     int result = crr_compute_ema(wall_times, count, ANALYSIS_EMA_ALPHA, ema);
     if (result == 0) {
         result = crr_detect_zscore_outliers(wall_times, count,
@@ -73,6 +75,7 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
         return -1;
     }
 
+    /* Keep analysis on stderr so stdout and -o remain valid human/JSON/CSV reports. */
     fprintf(stderr,
             "\nBenchmark analysis: wall time (seconds), %zu runs\n"
             "EMA alpha: %.2f | Z-score outlier cutoff: |z| >= %.1f\n"

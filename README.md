@@ -250,6 +250,23 @@ The public statistics API (`include/crr_stats.h`) can process any finite numeric
 
 **Combined findings:** EMA displays the smoothed trend, Z-score highlights relative anomalies, and threshold detection flags violations of a chosen budget. If no threshold is supplied, CRR uses the benchmark mean as the comparison line. A flag is diagnostic evidence, not proof of a defect; investigate the command, environment, and sample size before drawing conclusions.
 
+### Reading the combined analysis output
+
+For each completed run, CRR prints one analysis row to **stderr**. The columns are independent views of the same measured wall time; the algorithms do not modify the measurement or the normal benchmark summary.
+
+| Output column | What it contains | How to read it |
+| :--- | :--- | :--- |
+| `Run` | Run position, starting at 1 | Rows follow execution order; this is also the order used by EMA. |
+| `Measured` | Actual wall time in seconds | The original measurement used by all three algorithms. |
+| `EMA` | Smoothed wall-time value in seconds | Starts at the first measurement; later values combine the current measurement with the previous EMA using alpha `0.30`. It follows trends but can lag sudden changes. |
+| `Z-score` | Signed distance from the run-series mean in sample standard deviations | Positive means slower-than-average; negative means faster-than-average. `Outlier` is `yes` when the absolute score is at least `2.0`. |
+| `Outlier` | Z-score decision (`yes` / `no`) | `yes` identifies an unusually distant sample relative to this batch, not necessarily a performance-budget violation. |
+| `Threshold` | Absolute limit decision (`yes` / `no`) | `yes` means the measured time is **greater than or equal to** the configured threshold. If none was supplied, the threshold shown in the heading is the batch mean. |
+
+**How to combine the signals:** An EMA rise with ordinary Z-scores can indicate a gradual slowdown. A high positive Z-score with `Threshold = no` means the run was unusually slow relative to this batch but remained below the limit; a negative outlier means it was unusually fast. `Threshold = yes` with an ordinary Z-score means the run crossed the limit but was not unusual among its peers. When both flags are `yes`, the run crossed the limit and was statistically unusual—the Z-score sign tells whether it was unusually slow (positive) or unusually fast (negative). Interpret the flags with the selected limit and run context; neither alone proves a regression.
+
+The regular report remains separate: human output still shows its usual aggregate metrics, while JSON and CSV keep their existing schemas and are not mixed with analysis text. With `-o`, the selected report file contains only that regular report; analysis is still printed to stderr. These algorithms analyze **wall time only** in the CLI: CPU, memory, page-fault, and I/O report values are unchanged and are not classified by these flags.
+
 **Observed performance:** On Windows 11 x64 with GCC 15.2.0 (`-O2`) and a 12th Gen Intel Core i5-12450HX, a local microbenchmark processed the same 1,000,000-value series 20 times. Average API times per pass were **2.082 ms** for threshold detection, **3.841 ms** for EMA, and **10.463 ms** for Z-score. These timings depend on hardware/compiler; asymptotically, all three are `O(n)`. Z-score takes longer because it calculates sample mean/variance and then scores the series, while threshold detection does comparisons only.
 
 ---

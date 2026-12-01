@@ -26,7 +26,7 @@ Per course specifications, the project team consists of 9 members with divided r
 | **Haneen Gamal** | `692400593` | **I/O & Data Formatters** | `src/core/crr_formatter.c`, `include/crr_formatter.h` | Non-blocking anonymous pipe redirection (`PeekNamedPipe`), deadlock-free I/O drainage, unit scale converters (B, KiB, MiB, GiB, ms, s), RFC 8259 JSON and RFC 4180 CSV report serializers. | 11.0% |
 | **MennaAllah Gamal Ali** | `692400739` | **GUI Front-End Engineer** | `src/gui/gui_main.c`, `src/gui/resource.rc`, `src/gui/app.manifest` | 100% C Win32 graphical user interface, non-blocking background worker thread (`CreateThread`), message queues (`WM_CRR_PROGRESS`, `WM_CRR_FINISHED`), Common Controls v6 integration, 12-row ListView, clipboard export. | 11.5% |
 | **Basmala Darwish** | `692400400` | **Test Harness & Workloads** | `tests/test_workloads/cpu_burn.c`, `fail_crash.c`, `run_tests.bat` | Design and implementation of synthetic test workloads (`cpu_burn`, `mem_burn`, `sleep_delay`, `child_spawner`, `fail_crash`), batch test scripts, exit code fault-injection testing. | 10.5% |
-| **Habiba Mohamed Omar** | `692400714` | **QA, Verification & Documentation** | `tests/test_runner.c`, `REPORT.md`, `README.md` | Automated test suite development (89 test assertions across 17 suites), regression testing, execution validation across edge cases, technical report authorship, user manual preparation. | 11.0% |
+| **Habiba Mohamed Omar** | `692400714` | **QA, Verification & Documentation** | `tests/test_runner.c`, `REPORT.md`, `README.md` | Automated test suite development (96 test assertions across 17 suites), regression testing, execution validation across edge cases, technical report authorship, user manual preparation. | 11.0% |
 
 ### 1.3 Team Subgroups and Workflow Coordination
 To ensure accountability, the 9 members operated in three collaborative functional squads:
@@ -75,6 +75,9 @@ The **Command Resource Reporter (CRR)** was designed and implemented to provide 
 - **FR-9 (Multi-Format Serialization)**: Output must be available in Human-readable ASCII table, JSON format, and CSV format.
 - **FR-10 (Native Graphical Interface)**: A complete Win32 GUI must be provided to launch commands, view live progress, inspect metrics in a list grid, view captured stdout/stderr, and export reports to disk.
 - **FR-11 (Benchmark Time-Series Analysis)**: Repeated wall-time samples can be analyzed with EMA smoothing, sample Z-score outlier detection, and configurable threshold detection.
+- **FR-12 (Live Performance Dashboard)**: The GUI must show live target CPU utilization and resident working set during execution and mark configured high-use defaults.
+- **FR-13 (Benchmark Lab Resource Limits)**: Completed runs can be checked against user-specified CPU and peak RSS limits.
+- **FR-14 (CRR Self-Performance)**: The CLI reports its own CPU use and peak RSS, warning when either exceeds its configured limits.
 
 ### 3.2 Non-Functional / Quality Requirements (NFR)
 - **NFR-1 (Language Rigor)**: 100% pure C (C11 standard). No C++, no external frameworks (Qt, Electron, .NET, Python).
@@ -103,6 +106,9 @@ The **Command Resource Reporter (CRR)** was designed and implemented to provide 
 5. **Live GUI inspection (UC-5)**: An evaluator launches `crr_gui.exe`, clicks **Child Tree**, watches progress, inspects the 12-row grid and the captured stdout/report, then exports JSON. Demonstrates FR-10.
 6. **Pipe-safety check (UC-6)**: A command that writes 200 KB to stdout is run with `-c` and with `-n 3 -c`; both complete instead of deadlocking on a full pipe. Demonstrates the drain logic in §5.3.
 7. **Repeated-run analysis (UC-7)**: A developer runs `crr -n 10 --analyze --wall-time-threshold 0.5 -- workload.exe`; EMA shows the trend, Z-scores flag unusual samples, and the threshold marks runs at or above the 0.5 s budget. Analysis is written to stderr so JSON/CSV stdout remains machine-readable. Demonstrates FR-11.
+8. **Live resource watch (UC-8)**: While a long command executes in the GUI, the status bar refreshes elapsed time, CPU percentage and current working set; high values are marked `HIGH` without waiting for the final report. Demonstrates FR-12.
+9. **Completed-run resource budget (UC-9)**: A user runs `crr -n 5 --cpu-threshold 80 --memory-threshold 512 -- workload.exe`; the Benchmark Lab lists each run's CPU utilization and peak root working set and marks values at or above the selected limit as `OVER`. Demonstrates FR-13.
+10. **Observer cost review (UC-10)**: After a measurement, the CLI prints CRR's own CPU utilization and peak RSS, alongside `OK` or `HIGH` status, making supervision overhead visible separately from target usage. Demonstrates FR-14.
 
 ### 3.6 High-Level Data Flow
 ```
@@ -264,6 +270,18 @@ The three algorithms currently process only repeated-run **wall time** in the CL
 
 **Memory optimization:** `crr_compute_stats` now reads each metric directly from the run records instead of allocating nine temporary `double` arrays. This preserves report values while avoiding approximately `9 * sizeof(double) * run_count` bytes of temporary storage (typically 72 bytes per run).
 
+### 5.5 Performance Dashboards and Resource Warnings
+
+| Component | Measurements and calculation | Warning/result |
+| :--- | :--- | :--- |
+| **Performance Dashboard (GUI, live)** | Every ~25 ms the Windows executor samples elapsed time, target CPU time gained during the latest polling interval divided by that interval (`CPU delta / wall delta * 100`), and root-process current working set. The first CPU sample spans launch to first poll. If child tracking is active, Job Object CPU totals include descendants. | GUI status shows elapsed seconds, CPU percent and current RSS. `HIGH` appears above 80% CPU (one-core basis) or 512 MiB root RSS. CPU can exceed 100% for multi-core trees; short windows may have sampling jitter. These GUI alert values are fixed; CLI resource thresholds configure CLI alerts, not GUI behavior. The normal final report remains based on existing final/peak metrics. |
+| **Benchmark Lab (CLI, live + completed runs)** | `--cpu-threshold <percent>` and `--memory-threshold <MiB>` each trigger one live stderr alert when the configured CPU or current root RSS limit is crossed, then compare completed-run CPU (one-core basis; may exceed 100%) or peak root-process working set. Either may be used alone or with `--analyze`. | Each completed run prints `OVER` at or above the configured limit, otherwise `within`. No resource limits are assumed. These warnings do not alter child exit status or JSON/CSV schemas; alerts and the table are written to stderr. |
+| **CRR Self-Performance (CLI)** | CRR process CPU time divided by elapsed CRR wall time gives its own CPU percentage; OS peak working-set accounting provides CRR peak RSS. | A concise status line is printed after the normal report. Defaults warn above 5% CPU or 128 MiB RSS; `--self-cpu-threshold` and `--self-memory-threshold` override them. This is an observer-overhead view, separate from target metrics; very short commands can have noisier CPU ratios because of CPU-time counter granularity. |
+
+The GUI's live values are transient and are not appended to output files. The Benchmark Lab and self-performance messages are kept on stderr, so redirected JSON and CSV remain valid and the normal formatted report is unchanged. For example, `-f json -o run.json --cpu-threshold 80 --memory-threshold 512 -- command` writes the existing JSON report to `run.json`, emits live threshold alerts during execution as applicable, then prints per-run budget results and the CRR self-performance status to stderr. A resource warning is informational; it does not convert an otherwise successful command into a failed exit status.
+
+**Code locations (current source lines):** EMA, Z-score and threshold implementations are `crr_compute_ema()` (`src/core/crr_stats.c:140`), `crr_detect_zscore_outliers()` (`:156`), and `crr_detect_threshold()` (`:194`). `src/cli/main.c:50` orchestrates the three algorithms; `:100` emits completed-run checks; `cli_live_alert_cb()` at `:140` emits live CLI alerts and `execute_with_cli_monitoring()` at `:162` wires them; `:234` measures and reports CRR self-performance. The Windows executor computes live CPU utilization in `src/core/crr_executor_win.c:535-540`; `src/gui/gui_main.c:75-76` defines GUI alert limits and `:821-829` formats live status.
+
 ---
 
 ## 6. GUI Design and Operation
@@ -328,11 +346,11 @@ Each assertion is checked by the runner's own `CHECK` macro, which prints `[PASS
 | Build command | `build.bat` (8 build stages: core objects, `libcrr.a`, CLI, manifest/resources, GUI, workloads, test runner, completion banner) |
 | Shells used | Windows PowerShell 5.1.26100.9818 and Git Bash |
 | Test command | `bin\test_runner.exe` (or `run_tests.bat`) |
-| GUI checks | `tools\test_gui_interactions.ps1` (Enter, resize/reflow, invalid-field messages, export gating, cancelled-benchmark count, Cancel, close-mid-run; 22 checks) |
-| Result | **89 assertions / 17 suites, 89 passed, 0 failed, exit code 0** |
+| GUI checks | `tools\test_gui_interactions.ps1` (live CPU/RSS and high-CPU alert, Enter, resize/reflow, invalid-field messages, export gating, cancelled-benchmark count, Cancel, close-mid-run; 24 checks) |
+| Result | **96 assertions / 17 suites, 96 passed, 0 failed, exit code 0** |
 
 ### 7.3 Summary of Test Results
-The test suite executed **89 individual assertions** with a **100% pass rate (89/89)**:
+The test suite executed **96 individual assertions** with a **100% pass rate (96/96)**:
 
 | Test Suite Category | Assertions | Focus Area | Observed Behavior | Status |
 | :--- | :---: | :--- | :--- | :---: |
@@ -342,7 +360,7 @@ The test suite executed **89 individual assertions** with a **100% pass rate (89
 | **EMA, Z-Score & Threshold Analysis** | 19 | Smoothing, statistical anomaly and configured-limit detection | EMA recurrence, sample Z-score, threshold equality, and degenerate/invalid inputs verified | **PASS** |
 | **JSON & CSV Serialization** | 6 | Output compliance & header validation | Parsable JSON keys, CSV header, per-run and aggregate rows | **PASS** |
 | **Serializer Escaping** | 8 | Quotes/backslashes in Windows paths | JSON parses after escape fix; CSV doubles embedded quotes | **PASS** |
-| **Error Handling & Validation** | 8 | NULL/empty arguments, short buffers, unwritable output, malformed and non-finite `-t`, missing CLI binary | Every path returns an error instead of a silent success | **PASS** |
+| **Error Handling & Validation** | 15 | NULL/empty arguments, short buffers, unwritable output, malformed timeout/resource limits, CLI resource warnings | Invalid values fail; live and completed-run limits and CRR self warnings are present in stderr output | **PASS** |
 | **Exit Code Propagation** | 2 | Normal exit vs. non-zero error propagation | Correctly reported exit codes 0 and 42 | **PASS** |
 | **Wall-Clock Timing** | 3 | Sleep delay accuracy & low CPU idle | Elapsed $\ge 0.30\,\text{s}$ with $< 0.15\,\text{s}$ CPU recorded | **PASS** |
 | **CPU Time & Utilization** | 2 | Computational load detection | Total CPU $\ge 0.10\,\text{s}$ and utilization $> 30\%$ | **PASS** |
@@ -353,7 +371,7 @@ The test suite executed **89 individual assertions** with a **100% pass rate (89
 | **Detached Descendant Holding stdout** | 2 | Root exits immediately while a detached child keeps the inherited pipe open for ~8 s | Report returns in $< 2.5\,\text{s}$ instead of waiting for the orphan | **PASS** |
 | **Process Tree & Job Object Tracking** | 5 | Multi-process spawner & Job Object | $\ge 2$ processes tracked; child memory, page faults, and I/O write totals aggregated job-wide | **PASS** |
 | **Missing Command Classification** | 6 | Unresolvable names, quoted tokens, built-ins, non-zero exits | Missing targets report `CRR_ERR_SPAWN_FAILED`; real exit 42 and `echo` still succeed | **PASS** |
-| **TOTAL** | **89** | **All System Capabilities** | **Zero Failures Encountered** | **PASS** |
+| **TOTAL** | **96** | **All System Capabilities** | **Zero Failures Encountered** | **PASS** |
 
 ### 7.4 Defects Found and Resolved
 The suite was written before the fixes below were applied, and its first run failed exactly ten assertions (58 total, 48 passed). Each defect was reproduced at CLI/GUI level, fixed, and re-verified with the suite and a manual command. Rows 10–18 were found in later review passes and fixed with the same test-first discipline.
@@ -385,7 +403,7 @@ These items are known, reproducible, and **not fixed**; they are recorded here s
 1. **POSIX fallback is incomplete**: the timeout kills only the direct `/bin/sh` child (no process group), I/O block counts from `getrusage` are stored in the operation-count fields with byte counts left at 0, commit charge is reported as 0, and the progress callback always reports RSS 0. The missing-command classification above is also Windows-only; on POSIX a shell exit 127 is still reported as a normal child exit.
 2. **GUI is Windows-only, with DPI-unscaled fonts**: the window is resizable (minimum 860x620 client) and every control is rescaled proportionally from its captured design rectangle, but font sizes stay fixed, so very large windows look sparse rather than re-typeset. (Pressing Enter in the command field does trigger Run; the field is subclassed and routes the key to the Run button.)
 3. **ANSI APIs**: the GUI and executor use the `A` variants, so paths and commands outside the active code page may be misrendered.
-4. **GUI automation is partial**: `tools/capture_gui.ps1` covers launch → preset → run → close, and `tools/test_gui_interactions.ps1` asserts Enter-to-run, proportional resize/reflow, invalid-field messages, disabled export actions during a run, cancelled-benchmark accounting, Cancel during a run, and closing the window mid-run (exit within 6 s, exit code 0) across 22 checks. The file-export dialogs (`GetSaveFileNameA`/`SHBrowseForFolderA`) are modal and are not covered by an automated assertion.
+4. **GUI automation is partial**: `tools/capture_gui.ps1` covers launch → preset → run → close, and `tools/test_gui_interactions.ps1` asserts live CPU/RSS telemetry and high-CPU alerting, Enter-to-run, proportional resize/reflow, invalid-field messages, disabled export actions during a run, cancelled-benchmark accounting, Cancel during a run, and closing the window mid-run (exit within 6 s, exit code 0) across 24 checks. The file-export dialogs (`GetSaveFileNameA`/`SHBrowseForFolderA`) are modal and are not covered by an automated assertion.
 5. **Output from a detached descendant is not reported**: after the root exits, the drain stops 250 ms after its last byte, so a background process that inherited the pipe and writes later is neither waited for nor included in the captured output.
 
 ### 7.6 Observer Overhead Measurement (NFR-2)
@@ -454,10 +472,10 @@ To verify system correctness, execute the automated test harness:
 *(Or directly run `bin\test_runner.exe`)*
 
 **Expected Result**:
-The test suite will execute 89 automated assertions across 17 test suites (Options; Bytes & Time formatters; Statistics; EMA/Z-score/threshold analysis; JSON/CSV serialization; serializer escaping; error handling & validation; exit codes; wall-clock timing; CPU utilization; peak working set; timeout termination; output capture; pipe drain without a sink; detached descendant holding stdout; missing command classification; Job Object process tree), finishing with exit code 0 and:
+The test suite will execute 96 automated assertions across 17 test suites (Options; Bytes & Time formatters; Statistics; EMA/Z-score/threshold analysis; JSON/CSV serialization; serializer escaping; error handling and dashboard validation; exit codes; wall-clock timing; CPU utilization; peak working set; timeout termination; output capture; pipe drain without a sink; detached descendant holding stdout; missing command classification; Job Object process tree), finishing with exit code 0 and:
 ```
 ====================================================================
- TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
+ TEST SUMMARY: Total: 96 | Passed: 96 | Failed: 0
 ====================================================================
 ```
 
@@ -571,7 +589,7 @@ bin\crr_gui.exe
 3. **Execution**:
    - Click **"Run Benchmark / Report"**, or press **Enter** in the command field (the field is subclassed and forwards the key to the same enabled/disabled Run path).
    - The UI runs the command on an **asynchronous worker thread** (`CreateThread`). The GUI remains completely responsive.
-   - The status bar displays real-time execution telemetry (`Status: Executing... (Elapsed: 1.20s | Current RSS: 14.50 MiB)`), and the smooth progress bar pulses in marquee mode.
+   - The status bar displays live elapsed time, latest-poll CPU utilization, and current root-process RSS (for example `Status: Live target | 1.20s | CPU 81.0% HIGH | RSS 14.50 MiB`); CPU above 80% or RSS above 512 MiB is marked `HIGH`.
    - To abort a long-running process, click the **"Cancel"** button. The supervisor terminates the entire process tree; benchmark cancellation keeps only completed runs and reports `Benchmark cancelled after N of M runs`.
 4. **Inspecting Results**:
    - **Metrics Dashboard (Left)**: A clean 12-row dual-column ListView presents:
@@ -604,7 +622,7 @@ The project successfully satisfied all requirements of the Intermediate Systems 
 - Solved complex process lifecycle and synchronization challenges, including race conditions during process creation, multi-process Job Object accounting, and pipe deadlock avoidance.
 - Implemented multi-run statistical benchmarking with complete JSON/CSV export support, including RFC-conformant escaping of Windows paths.
 - Added EMA, sample Z-score outlier detection, and threshold detection for repeated wall-time samples; locally measured each algorithm and documented its complexity and trade-offs.
-- Verified all functionality via **89 automated assertions across 17 suites**, all passing, plus scripted GUI screenshot evidence.
+- Verified all functionality via **96 automated assertions across 17 suites**, all passing, plus 24 scripted GUI interaction checks and screenshot evidence.
 - Documented the remaining gaps honestly (§7.5), including the POSIX fallback's reduced metric set and the lack of POSIX launch-failure classification.
 
 ### 9.2 Future Improvements
@@ -753,6 +771,6 @@ Benchmarking command across 3 runs: bin/cpu_burn.exe 150
 `bin\test_runner.exe` (last lines):
 ```
 ====================================================================
- TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
+ TEST SUMMARY: Total: 96 | Passed: 96 | Failed: 0
 ====================================================================
 ```

@@ -1,7 +1,7 @@
 # Drives the real GUI through the interactions that produced past defects:
-# Enter-to-run, resize/reflow, invalid-field messages, export gating during a
-# run, cancelled-benchmark accounting, Cancel during a run, and closing the
-# window mid-run. Exits 0 only if every assertion passes.
+# Enter-to-run, live resource dashboard, resize/reflow, invalid-field messages,
+# export gating during a run, cancelled-benchmark accounting, Cancel during a
+# run, and closing the window mid-run. Exits 0 only if every assertion passes.
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;
@@ -64,6 +64,7 @@ function Wait-Status([IntPtr]$h, [string]$pattern, [int]$seconds) {
 $binDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'bin'
 $exe = Join-Path $binDir 'crr_gui.exe'
 $workload = '"' + (Join-Path $binDir 'sleep_delay.exe') + '"'
+$cpuWorkload = '"' + (Join-Path $binDir 'cpu_burn.exe') + '"'
 
 $proc = Start-Process -FilePath $exe -WorkingDirectory $binDir -PassThru
 try {
@@ -89,8 +90,12 @@ try {
     $logW0 = $cr.Right - $cr.Left
 
     # 1. Enter in the command field runs the command (EDIT subclass -> BN_CLICKED).
-    [void][W32i]::SendMessageStr($cmd, $WM_SETTEXT, [IntPtr]::Zero, ($workload + ' 400'))
+    [void][W32i]::SendMessageStr($cmd, $WM_SETTEXT, [IntPtr]::Zero, ($cpuWorkload + ' 1200'))
     [void][W32i]::PostMessage($cmd, $WM_CHAR, [IntPtr]13, [IntPtr]1)
+    $live = Wait-Status $status 'Live target.*CPU .*RSS' 5
+    Assert (($live -match 'CPU') -and ($live -match 'RSS')) ("Live target dashboard shows CPU and RSS: " + $live)
+    $live = Wait-Status $status 'CPU .* HIGH' 5
+    Assert ($live -match 'CPU .* HIGH') ("High target CPU is marked HIGH: " + $live)
     $s = Wait-Status $status 'Completed successfully' 10
     Assert ($s -match 'Completed successfully') ("Enter triggers run: " + $s)
 
@@ -191,8 +196,8 @@ try {
     [void][W32i]::SendMessageStr($cmd, $WM_SETTEXT, [IntPtr]::Zero, ($workload + ' 6000'))
     Reset-Status
     [void][W32i]::PostMessage($cmd, $WM_CHAR, [IntPtr]13, [IntPtr]1)
-    $s = Wait-Status $status 'Executing' 5
-    Assert ($s -match 'Executing') 'Long benchmark reaches Executing state'
+    $s = Wait-Status $status 'Live target.*CPU .*RSS' 5
+    Assert ($s -match 'Live target') 'Long benchmark reaches live monitoring state'
     Assert ((-not [W32i]::IsWindowEnabled($exportJson)) -and (-not [W32i]::IsWindowEnabled($exportCsv)) -and (-not [W32i]::IsWindowEnabled($copy))) 'Export actions are disabled while a run is active'
     [void][W32i]::SendMessage($cancel, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
     $s = Wait-Status $status 'cancelled after 0 of 3' 6
@@ -204,8 +209,8 @@ try {
     [void][W32i]::SendMessageStr($cmd, $WM_SETTEXT, [IntPtr]::Zero, ($workload + ' 6000'))
     Reset-Status
     [void][W32i]::PostMessage($cmd, $WM_CHAR, [IntPtr]13, [IntPtr]1)
-    $s = Wait-Status $status 'Executing' 5
-    Assert ($s -match 'Executing') 'Long run reaches Executing state'
+    $s = Wait-Status $status 'Live target.*CPU .*RSS' 5
+    Assert ($s -match 'Live target') 'Long run reaches live monitoring state'
     [void][W32i]::SendMessage($cancel, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
     $s = Wait-Status $status 'cancelled' 6
     Assert ($s -match 'cancelled') ("Cancel reports cancellation: " + $s)
@@ -214,8 +219,8 @@ try {
     [void][W32i]::SendMessageStr($cmd, $WM_SETTEXT, [IntPtr]::Zero, ($workload + ' 6000'))
     Reset-Status
     [void][W32i]::PostMessage($cmd, $WM_CHAR, [IntPtr]13, [IntPtr]1)
-    $s = Wait-Status $status 'Executing' 5
-    Assert ($s -match 'Executing') 'Run reaches Executing before close'
+    $s = Wait-Status $status 'Live target.*CPU .*RSS' 5
+    Assert ($s -match 'Live target') 'Run reaches live monitoring before close'
     $closeStart = Get-Date
     [void][W32i]::PostMessage($h, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
     $exited = $proc.WaitForExit(10000)

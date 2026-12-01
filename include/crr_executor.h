@@ -24,10 +24,14 @@ extern "C" {
  * telemetry without interrupting process execution.
  *
  * @param user_data          Opaque pointer supplied by the caller
- * @param elapsed_sec        Current elapsed wall-clock time in seconds
- * @param current_rss_bytes  Current resident set size (Working Set) in bytes
+ * @param elapsed_sec               Current elapsed wall-clock time in seconds
+ * @param current_cpu_utilization_pct CPU utilization over the latest poll interval (% of one core)
+ * @param current_rss_bytes         Current root-process resident set size in bytes
  */
-typedef void (*crr_progress_cb)(void *user_data, double elapsed_sec, uint64_t current_rss_bytes);
+typedef void (*crr_progress_cb)(void *user_data,
+                                double elapsed_sec,
+                                double current_cpu_utilization_pct,
+                                uint64_t current_rss_bytes);
 
 /**
  * @brief Cancellation check callback invoked during execution polling.
@@ -57,8 +61,8 @@ int crr_execute(const crr_options_t *opts, crr_metrics_t *metrics, crr_output_t 
  * @brief Executes a command with live progress callbacks and asynchronous cancellation support.
  *
  * Ideal for multi-threaded environments and GUI applications. The supervisor invokes
- * progress_cb at regular intervals with current elapsed time and working set size, and
- * queries cancel_fn to determine if the user requested early termination.
+ * progress_cb at regular intervals with elapsed time, CPU utilization, and root-process
+ * working set size, and queries cancel_fn to determine if the user requested termination.
  *
  * @param opts         Pointer to execution options
  * @param metrics      Output pointer for final resource measurements

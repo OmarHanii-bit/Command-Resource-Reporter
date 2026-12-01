@@ -35,18 +35,23 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #else
 #include <time.h>
+#include <sys/resource.h>
 #endif
 
 #define ANALYSIS_EMA_ALPHA 0.30
 #define ANALYSIS_ZSCORE_CUTOFF 2.0
+#define BYTES_PER_MIB (1024.0 * 1024.0)
+#define DEFAULT_SELF_CPU_LIMIT_PCT 5.0
+#define DEFAULT_SELF_RSS_LIMIT_MIB 128.0
 
 static int print_benchmark_analysis(const crr_metrics_t *runs,
                                    size_t count,
                                    double wall_time_threshold,
                                    bool threshold_is_custom) {
-    /* Pack all intermediate series into one allocation; analyze wall time only. */
+    /* One allocation holds raw wall times plus all algorithm output arrays. */
     size_t workspace_size = count * (3 * sizeof(double) + 2 * sizeof(bool));
     double *workspace = (double*)malloc(workspace_size);
     if (!workspace) return -1;
@@ -60,7 +65,7 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
         wall_times[i] = runs[i].wall_time_sec;
     }
 
-    /* Each detector receives the original measurements, not another algorithm's output. */
+    /* Apply all three algorithms independently to the measured wall-time series. */
     int result = crr_compute_ema(wall_times, count, ANALYSIS_EMA_ALPHA, ema);
     if (result == 0) {
         result = crr_detect_zscore_outliers(wall_times, count,
@@ -75,7 +80,6 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
         return -1;
     }
 
-    /* Keep analysis on stderr so stdout and -o remain valid human/JSON/CSV reports. */
     fprintf(stderr,
             "\nBenchmark analysis: wall time (seconds), %zu runs\n"
             "EMA alpha: %.2f | Z-score outlier cutoff: |z| >= %.1f\n"
@@ -91,6 +95,84 @@ static int print_benchmark_analysis(const crr_metrics_t *runs,
     }
     free(workspace);
     return 0;
+}
+
+static void print_benchmark_resource_limits(const crr_metrics_t *runs,
+                                           size_t count,
+                                           bool check_cpu,
+                                           double cpu_threshold_pct,
+                                           bool check_memory,
+                                           double memory_threshold_mib) {
+    if (!check_cpu && !check_memory) return;
+
+    /* Compare completed-run metrics only; limit warnings never rewrite exit status. */
+    fprintf(stderr, "\nBenchmark Lab resource checks (%zu completed run%s)\n",
+            count, count == 1 ? "" : "s");
+    for (size_t i = 0; i < count; ++i) {
+        double rss_mib = (double)runs[i].max_rss_bytes / BYTES_PER_MIB;
+        fprintf(stderr, "Run %zu:", i + 1);
+        if (check_cpu) {
+            fprintf(stderr, " CPU %.2f%% [%s limit %.2f%%]",
+                    runs[i].cpu_utilization_pct,
+                    runs[i].cpu_utilization_pct >= cpu_threshold_pct ? "OVER" : "within",
+                    cpu_threshold_pct);
+        }
+        if (check_memory) {
+            fprintf(stderr, "%speak RSS %.2f MiB [%s limit %.2f MiB]",
+                    check_cpu ? " | " : " ",
+                    rss_mib,
+                    rss_mib >= memory_threshold_mib ? "OVER" : "within",
+                    memory_threshold_mib);
+        }
+        fputc('\n', stderr);
+    }
+}
+
+typedef struct {
+    bool check_cpu;
+    double cpu_threshold_pct;
+    bool check_memory;
+    double memory_threshold_mib;
+    bool cpu_reported;
+    bool memory_reported;
+} cli_live_monitor_t;
+
+static void cli_live_alert_cb(void *user_data,
+                              double elapsed_sec,
+                              double cpu_utilization_pct,
+                              uint64_t current_rss_bytes) {
+    cli_live_monitor_t *monitor = (cli_live_monitor_t*)user_data;
+    if (!monitor) return;
+
+    if (monitor->check_cpu && !monitor->cpu_reported &&
+        cpu_utilization_pct >= monitor->cpu_threshold_pct) {
+        fprintf(stderr, "[CRR Live] Target CPU %.2f%% reached limit %.2f%% at %.2fs\n",
+                cpu_utilization_pct, monitor->cpu_threshold_pct, elapsed_sec);
+        monitor->cpu_reported = true;
+    }
+    double current_rss_mib = (double)current_rss_bytes / BYTES_PER_MIB;
+    if (monitor->check_memory && !monitor->memory_reported &&
+        current_rss_mib >= monitor->memory_threshold_mib) {
+        fprintf(stderr, "[CRR Live] Target RSS %.2f MiB reached limit %.2f MiB at %.2fs\n",
+                current_rss_mib, monitor->memory_threshold_mib, elapsed_sec);
+        monitor->memory_reported = true;
+    }
+}
+
+static int execute_with_cli_monitoring(const crr_options_t *opts,
+                                      crr_metrics_t *metrics,
+                                      crr_output_t *output,
+                                      bool check_cpu,
+                                      double cpu_threshold_pct,
+                                      bool check_memory,
+                                      double memory_threshold_mib) {
+    if (!check_cpu && !check_memory) return crr_execute(opts, metrics, output);
+
+    cli_live_monitor_t monitor = {
+        check_cpu, cpu_threshold_pct, check_memory, memory_threshold_mib, false, false
+    };
+    return crr_execute_with_callbacks(opts, metrics, output,
+                                      cli_live_alert_cb, NULL, &monitor);
 }
 
 /**
@@ -114,6 +196,77 @@ static uint64_t process_cpu_ticks_100ns(void) {
 #else
     return (uint64_t)((double)clock() * (10000000.0 / (double)CLOCKS_PER_SEC));
 #endif
+}
+
+static double monotonic_seconds(void) {
+#ifdef _WIN32
+    LARGE_INTEGER frequency, now;
+    if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&now) ||
+        frequency.QuadPart <= 0) {
+        return 0.0;
+    }
+    return (double)now.QuadPart / (double)frequency.QuadPart;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0.0;
+    return (double)now.tv_sec + (double)now.tv_nsec / 1000000000.0;
+#endif
+}
+
+static bool process_peak_rss_bytes(uint64_t *bytes) {
+    if (!bytes) return false;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return false;
+    *bytes = (uint64_t)counters.PeakWorkingSetSize;
+#else
+    struct rusage usage;
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return false;
+#if defined(__APPLE__)
+    *bytes = (uint64_t)usage.ru_maxrss;
+#else
+    *bytes = (uint64_t)usage.ru_maxrss * 1024ULL;
+#endif
+#endif
+    return true;
+}
+
+static void print_self_performance_dashboard(uint64_t cpu_start_100ns,
+                                             double wall_start_sec,
+                                             double cpu_threshold_pct,
+                                             double rss_threshold_mib) {
+    /* Compare CRR's own process-wide CPU and peak RSS against independent limits. */
+    uint64_t cpu_end_100ns = process_cpu_ticks_100ns();
+    double elapsed = monotonic_seconds() - wall_start_sec;
+    /* Self CPU percentage is CRR CPU time divided by total elapsed CRR wall time. */
+    double cpu_pct = (elapsed > 0.0 && cpu_end_100ns >= cpu_start_100ns)
+        ? ((double)(cpu_end_100ns - cpu_start_100ns) / 10000000.0 / elapsed) * 100.0
+        : 0.0;
+    uint64_t peak_rss_bytes = 0;
+    bool rss_available = process_peak_rss_bytes(&peak_rss_bytes);
+    bool high_cpu = cpu_pct > cpu_threshold_pct;
+    bool high_rss = rss_available && (double)peak_rss_bytes / BYTES_PER_MIB > rss_threshold_mib;
+
+    fprintf(stderr, "CRR self-performance: CPU %.2f%% (limit %.2f%%), ",
+            cpu_pct, cpu_threshold_pct);
+    if (rss_available) {
+        fprintf(stderr, "peak RSS %.2f MiB (limit %.2f MiB)",
+                (double)peak_rss_bytes / BYTES_PER_MIB, rss_threshold_mib);
+    } else {
+        fprintf(stderr, "peak RSS unavailable");
+    }
+    fprintf(stderr, " [%s%s]\n",
+            high_cpu ? "HIGH CPU" : "CPU OK",
+            high_rss ? ", HIGH RSS" : (rss_available ? ", RSS OK" : ""));
+}
+
+static bool parse_finite_double(const char *text, double *value) {
+    if (!text || !value) return false;
+    char *end = NULL;
+    double parsed = strtod(text, &end);
+    if (end == text || *end != '\0' || !isfinite(parsed)) return false;
+    *value = parsed;
+    return true;
 }
 
 /**
@@ -149,6 +302,10 @@ static void print_help(const char *prog_name) {
     printf("      --no-children        Disable Windows Job Object child process tree aggregation\n");
     printf("      --analyze            Analyze repeated wall times with EMA and Z-score\n");
     printf("      --wall-time-threshold <seconds>  Also flag runs at or above this limit\n");
+    printf("      --cpu-threshold <percent>        Live and completed-run CPU limit\n");
+    printf("      --memory-threshold <MiB>         Live and completed-run peak RSS limit\n");
+    printf("      --self-cpu-threshold <percent>   CRR CPU warning limit (default: 5%%)\n");
+    printf("      --self-memory-threshold <MiB>    CRR peak RSS warning limit (default: 128 MiB)\n");
     printf("  -v, --verbose            Print diagnostics to stderr (keeps stdout reports parseable)\n\n");
     printf("EXAMPLES:\n");
     printf("  %s -- ping 127.0.0.1 -n 3\n", prog_name);
@@ -245,6 +402,12 @@ int main(int argc, char *argv[]) {
     bool analyze_benchmark = false;
     bool custom_wall_time_threshold = false;
     double wall_time_threshold = 0.0;
+    bool cpu_threshold_set = false;
+    bool memory_threshold_set = false;
+    double cpu_threshold_pct = 0.0;
+    double memory_threshold_mib = 0.0;
+    double self_cpu_threshold_pct = DEFAULT_SELF_CPU_LIMIT_PCT;
+    double self_memory_threshold_mib = DEFAULT_SELF_RSS_LIMIT_MIB;
 
     /* Parse command-line options */
     for (int i = 1; i < argc; ++i) {
@@ -310,6 +473,45 @@ int main(int argc, char *argv[]) {
             }
             analyze_benchmark = true;
             custom_wall_time_threshold = true;
+        } else if (strcmp(argv[i], "--cpu-threshold") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
+                return 1;
+            }
+            if (!parse_finite_double(argv[i], &cpu_threshold_pct) || cpu_threshold_pct < 0.0) {
+                fprintf(stderr, "Error: CPU threshold must be a finite percentage >= 0\n");
+                return 1;
+            }
+            cpu_threshold_set = true;
+        } else if (strcmp(argv[i], "--memory-threshold") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
+                return 1;
+            }
+            if (!parse_finite_double(argv[i], &memory_threshold_mib) || memory_threshold_mib <= 0.0) {
+                fprintf(stderr, "Error: Memory threshold must be a finite MiB value > 0\n");
+                return 1;
+            }
+            memory_threshold_set = true;
+        } else if (strcmp(argv[i], "--self-cpu-threshold") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
+                return 1;
+            }
+            if (!parse_finite_double(argv[i], &self_cpu_threshold_pct) || self_cpu_threshold_pct < 0.0) {
+                fprintf(stderr, "Error: CRR CPU threshold must be a finite percentage >= 0\n");
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--self-memory-threshold") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
+                return 1;
+            }
+            if (!parse_finite_double(argv[i], &self_memory_threshold_mib) ||
+                self_memory_threshold_mib <= 0.0) {
+                fprintf(stderr, "Error: CRR memory threshold must be a finite MiB value > 0\n");
+                return 1;
+            }
         } else if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0) {
             if (++i >= argc) {
                 fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
@@ -369,6 +571,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "[CRR] Format         : %s\n",
                 opts.format == CRR_FORMAT_JSON ? "json" : (opts.format == CRR_FORMAT_CSV ? "csv" : "human"));
     }
+    uint64_t self_cpu_start_100ns = process_cpu_ticks_100ns();
+    double self_wall_start_sec = monotonic_seconds();
 
     /* ========================================================================= */
     /* SINGLE-RUN EXECUTION PATH                                                 */
@@ -379,7 +583,10 @@ int main(int argc, char *argv[]) {
         memset(&captured_out, 0, sizeof(captured_out));
 
         uint64_t overhead_ticks_start = process_cpu_ticks_100ns();
-        int res = crr_execute(&opts, &metrics, opts.capture_output ? &captured_out : NULL);
+        int res = execute_with_cli_monitoring(&opts, &metrics,
+                                              opts.capture_output ? &captured_out : NULL,
+                                              cpu_threshold_set, cpu_threshold_pct,
+                                              memory_threshold_set, memory_threshold_mib);
         uint64_t overhead_ticks = process_cpu_ticks_100ns() - overhead_ticks_start;
 
         if (opts.verbose) {
@@ -450,6 +657,14 @@ int main(int argc, char *argv[]) {
             free(report_buf);
         }
 
+        if (report_ok == 0 && (cpu_threshold_set || memory_threshold_set)) {
+            print_benchmark_resource_limits(&metrics, 1, cpu_threshold_set,
+                                            cpu_threshold_pct, memory_threshold_set,
+                                            memory_threshold_mib);
+        }
+        print_self_performance_dashboard(self_cpu_start_100ns, self_wall_start_sec,
+                                         self_cpu_threshold_pct, self_memory_threshold_mib);
+
         free(dynamic_command);
         if (report_ok != 0) return 1;
         if (metrics.timed_out) return 124;
@@ -478,7 +693,9 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "[CRR] Running iteration %u/%u...\n", r + 1, opts.repeat_count);
         }
         uint64_t iter_ticks_start = process_cpu_ticks_100ns();
-        int res = crr_execute(&opts, &runs[r], NULL);
+        int res = execute_with_cli_monitoring(&opts, &runs[r], NULL,
+                                              cpu_threshold_set, cpu_threshold_pct,
+                                              memory_threshold_set, memory_threshold_mib);
         uint64_t iter_ticks = process_cpu_ticks_100ns() - iter_ticks_start;
         overhead_ticks_total += iter_ticks;
         if (opts.verbose) {
@@ -490,6 +707,8 @@ int main(int argc, char *argv[]) {
         if (res == CRR_ERR_SPAWN_FAILED) {
             fprintf(stderr, "CRR Launch Error: no executable or shell built-in matches '%s'.\n",
                     opts.command);
+            print_self_performance_dashboard(self_cpu_start_100ns, self_wall_start_sec,
+                                             self_cpu_threshold_pct, self_memory_threshold_mib);
             free(runs);
             free(dynamic_command);
             return 1;
@@ -538,13 +757,23 @@ int main(int argc, char *argv[]) {
         free(report_buf);
     }
 
-    if (report_ok == 0 && analyze_benchmark &&
-        print_benchmark_analysis(runs, opts.repeat_count,
-                                 wall_time_threshold, custom_wall_time_threshold) != 0) {
-        fprintf(stderr, "CRR Analysis Error: failed to allocate or compute benchmark analysis.\n");
-        report_ok = -1;
+    if (report_ok == 0) {
+        /* Print derived analysis to stderr so machine-readable report files stay valid. */
+        if (analyze_benchmark &&
+            print_benchmark_analysis(runs, opts.repeat_count,
+                                     wall_time_threshold, custom_wall_time_threshold) != 0) {
+            fprintf(stderr, "CRR Analysis Error: failed to allocate or compute benchmark analysis.\n");
+            report_ok = -1;
+        }
+        if (report_ok == 0 && (cpu_threshold_set || memory_threshold_set)) {
+            print_benchmark_resource_limits(runs, opts.repeat_count, cpu_threshold_set,
+                                            cpu_threshold_pct, memory_threshold_set,
+                                            memory_threshold_mib);
+        }
     }
 
+    print_self_performance_dashboard(self_cpu_start_100ns, self_wall_start_sec,
+                                     self_cpu_threshold_pct, self_memory_threshold_mib);
     free(runs);
     free(dynamic_command);
     if (report_ok != 0) return 1;

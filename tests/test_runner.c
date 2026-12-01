@@ -3,13 +3,14 @@
  * @brief Comprehensive automated unit and integration test runner for CRR.
  * @responsibility Habiba Mohamed Omar (692400714) - QA, Verification & Documentation.
  *
- * This test suite executes 89 assertions across 17 test suites:
+ * This test suite executes 95 assertions across 17 test suites:
  * 1. Unit Tests:
  *    - Options initialization defaults.
  *    - Byte formatting thresholds (B, KiB, MiB, GiB).
  *    - Time formatting thresholds (ms, s, m).
  *    - Statistics math verification (sample mean, Bessel-corrected standard deviation).
  *    - EMA, Z-score outlier, and threshold detection algorithms.
+ *    - Per-run resource limits and CRR self-performance warnings.
  *    - JSON and CSV serialization formatting.
  *
  * 2. Integration and Systems Tests:
@@ -466,6 +467,37 @@ static void test_error_handling(void) {
 
     int bad_output = system("bin\\crr.exe -o \"Z:\\crr_no_such_dir\\report.txt\" -- bin\\cpu_burn.exe 10 > NUL 2>&1");
     TEST_ASSERT(bad_output != 0, "CLI reports a nonzero status when the report cannot be written");
+
+    int bad_cpu_threshold = system("bin\\crr.exe --cpu-threshold nan -- bin\\sleep_delay.exe 10 > NUL 2>&1");
+    TEST_ASSERT(bad_cpu_threshold != 0, "CLI rejects a non-finite Benchmark Lab CPU limit");
+
+    int bad_memory_threshold = system("bin\\crr.exe --memory-threshold 0 -- bin\\sleep_delay.exe 10 > NUL 2>&1");
+    TEST_ASSERT(bad_memory_threshold != 0, "CLI rejects a zero Benchmark Lab memory limit");
+
+    int dashboard_result = system(
+        "bin\\crr.exe -q --cpu-threshold 0 --memory-threshold 0.001 "
+        "--self-cpu-threshold 0 --self-memory-threshold 0.001 "
+        "-- bin\\sleep_delay.exe 30 > tests_cli_dashboard.tmp 2>&1");
+    TEST_ASSERT(dashboard_result == 0, "CLI resource dashboard run completes successfully");
+
+    FILE *dashboard_file = fopen("tests_cli_dashboard.tmp", "rb");
+    char dashboard_text[8192];
+    size_t dashboard_length = dashboard_file
+        ? fread(dashboard_text, 1, sizeof(dashboard_text) - 1, dashboard_file)
+        : 0;
+    dashboard_text[dashboard_length] = '\0';
+    TEST_ASSERT(dashboard_file != NULL, "CLI dashboard output was captured");
+    TEST_ASSERT(strstr(dashboard_text, "Benchmark Lab resource checks") != NULL &&
+                strstr(dashboard_text, "OVER limit") != NULL,
+                "Benchmark Lab flags configured per-run resource limits");
+    TEST_ASSERT(strstr(dashboard_text, "[CRR Live] Target CPU") != NULL &&
+                strstr(dashboard_text, "[CRR Live] Target RSS") != NULL,
+                "CLI resource thresholds emit live CPU and RSS alerts");
+    TEST_ASSERT(strstr(dashboard_text, "CRR self-performance") != NULL &&
+                strstr(dashboard_text, "HIGH RSS") != NULL,
+                "CRR self-dashboard reports its metrics and warns above the configured limit");
+    if (dashboard_file) fclose(dashboard_file);
+    remove("tests_cli_dashboard.tmp");
 #endif
 }
 

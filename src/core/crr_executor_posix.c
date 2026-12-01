@@ -261,7 +261,8 @@ int crr_execute_with_callbacks(const crr_options_t *opts,
         }
 
         if (progress_cb) {
-            progress_cb(user_data, elapsed, 0);
+            /* The portable fallback does not sample a live child CPU/RSS value. */
+            progress_cb(user_data, elapsed, 0.0, 0);
         }
 
         /* Non-blocking wait for child status and resource usage */

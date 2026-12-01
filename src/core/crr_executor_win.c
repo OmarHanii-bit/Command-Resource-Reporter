@@ -471,6 +471,8 @@ int crr_execute_with_callbacks(const crr_options_t *opts,
     bool cancelled = false;
     bool timed_out = false;
     bool wait_failed = false;
+    ULONGLONG previous_cpu_time_100ns = 0;
+    double previous_cpu_elapsed_sec = 0.0;
 
     /* Step 7: Polling wait loop (25 ms slices) */
     while (true) {
@@ -500,10 +502,45 @@ int crr_execute_with_callbacks(const crr_options_t *opts,
         if (progress_cb) {
             PROCESS_MEMORY_COUNTERS cur_pmc;
             uint64_t cur_rss = 0;
+            double cur_cpu_utilization_pct = 0.0;
             if (GetProcessMemoryInfo(pi.hProcess, &cur_pmc, sizeof(cur_pmc))) {
                 cur_rss = (uint64_t)cur_pmc.WorkingSetSize;
             }
-            progress_cb(user_data, elapsed_sec, cur_rss);
+
+            /* Prefer Job Object CPU totals so the live dashboard includes descendants. */
+            ULONGLONG cpu_time_100ns = 0;
+            bool cpu_sample_available = false;
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION current_job;
+            memset(&current_job, 0, sizeof(current_job));
+            if (hJob &&
+                QueryInformationJobObject(hJob, JobObjectBasicAccountingInformation,
+                                          &current_job, sizeof(current_job), NULL)) {
+                cpu_time_100ns = (ULONGLONG)(current_job.TotalUserTime.QuadPart +
+                                             current_job.TotalKernelTime.QuadPart);
+                cpu_sample_available = true;
+            } else {
+                FILETIME create_time, exit_time, kernel_time, user_time;
+                if (GetProcessTimes(pi.hProcess, &create_time, &exit_time,
+                                    &kernel_time, &user_time)) {
+                    ULARGE_INTEGER kernel_ticks, user_ticks;
+                    kernel_ticks.LowPart = kernel_time.dwLowDateTime;
+                    kernel_ticks.HighPart = kernel_time.dwHighDateTime;
+                    user_ticks.LowPart = user_time.dwLowDateTime;
+                    user_ticks.HighPart = user_time.dwHighDateTime;
+                    cpu_time_100ns = kernel_ticks.QuadPart + user_ticks.QuadPart;
+                    cpu_sample_available = true;
+                }
+            }
+            if (cpu_sample_available && elapsed_sec > previous_cpu_elapsed_sec &&
+                cpu_time_100ns >= previous_cpu_time_100ns) {
+                /* CPU gained since the last poll divided by that poll interval is live use. */
+                cur_cpu_utilization_pct =
+                    ((double)(cpu_time_100ns - previous_cpu_time_100ns) / 10000000.0 /
+                     (elapsed_sec - previous_cpu_elapsed_sec)) * 100.0;
+                previous_cpu_time_100ns = cpu_time_100ns;
+                previous_cpu_elapsed_sec = elapsed_sec;
+            }
+            progress_cb(user_data, elapsed_sec, cur_cpu_utilization_pct, cur_rss);
         }
 
         /* Wait for process termination with short 25ms timeout */

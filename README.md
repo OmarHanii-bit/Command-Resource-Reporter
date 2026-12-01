@@ -3,7 +3,7 @@
 [![Language](https://img.shields.io/badge/Language-C11-00599C.svg)](https://en.wikipedia.org/wiki/C11_(C_standard_revision))
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20POSIX-blue.svg)](https://en.wikipedia.org/wiki/Microsoft_Windows)
 [![Build](https://img.shields.io/badge/Build-GCC%20%7C%20Make-success.svg)](#building-the-project)
-[![Tests](https://img.shields.io/badge/Tests-89%2F89%20Passing-brightgreen.svg)](#testing-and-validation)
+[![Tests](https://img.shields.io/badge/Tests-96%2F96%20Passing-brightgreen.svg)](#testing-and-validation)
 
 > **Systems Programming Tool (Intermediate Level)**: A high-precision systems utility implemented strictly in the **C Programming Language** that executes any arbitrary command and measures its exact operating-system resource consumption, including high-resolution wall-clock elapsed time, user and kernel CPU execution time, CPU utilization percentage, peak resident set size (Peak Working Set / Max RSS), page fault counts, file/device I/O counters, and recursive child process tree accounting via Windows Job Objects.
 
@@ -60,6 +60,9 @@ The ownership tags at the start of source files map these responsibilities to th
 - **Benchmark / Repeat Mode**: Supports running benchmarks $N$ times (`--repeat <N>`) and calculating full descriptive statistics: minimum, maximum, sample mean, and standard deviation ($\sigma$).
 - **Benchmark Time-Series Analysis**: Optional `--analyze` processing applies EMA smoothing, Z-score outlier detection, and a wall-time threshold to repeated measurements.
 - **Low-Memory Statistics**: Benchmark summary computation reads metrics directly from run records instead of allocating nine temporary arrays.
+- **Live Performance Dashboard**: The GUI refreshes target CPU utilization and current working set while a command runs, marking CPU above 80% or RSS above 512 MiB as high.
+- **Benchmark Lab Resource Checks**: Optional CLI limits emit live CPU/RSS alerts when crossed and flag completed runs at or above the configured threshold.
+- **CRR Self-Performance Dashboard**: The CLI reports its own CPU utilization and peak RSS after each run and warns above configurable defaults (5% CPU, 128 MiB RSS).
 - **Multi-Format Serialization**: Emits cleanly formatted ASCII tables, RFC 8259-compliant JSON (`--format json`), or RFC 4180-compliant CSV (`--format csv`).
 - **Native Dual Interface**: Includes both a robust command-line interface (`crr.exe`) and an interactive graphical control panel (`crr_gui.exe`) built with pure Win32 API and common controls.
 
@@ -132,7 +135,7 @@ Command Resource Reporter/
 │       ├── resource.rc             # Windows resource file
 │       └── app.manifest            # ComCtl32 v6 visual styles & DPI awareness
 ├── tests/
-│   ├── test_runner.c               # Comprehensive automated test suite (89 asserts)
+│   ├── test_runner.c               # Comprehensive automated test suite (96 asserts)
 │   └── test_workloads/
 │       ├── cpu_burn.c              # Controlled CPU load workload generator
 │       ├── mem_burn.c              # Controlled physical memory commitment workload
@@ -203,6 +206,10 @@ bin\crr.exe [options] "<command>"
 | `--no-children` | None | Disable Windows Job Object tree tracking |
 | `--analyze` | None | Analyze repeated wall times with EMA and Z-score; requires at least 2 runs |
 | `--wall-time-threshold` | `<seconds>` | Flag repeated wall-time samples at or above this limit; also enables analysis |
+| `--cpu-threshold` | `<percent>` | Emit a live CPU alert and flag completed runs at or above this limit |
+| `--memory-threshold` | `<MiB>` | Emit a live current-RSS alert and flag completed runs at or above this peak working-set limit |
+| `--self-cpu-threshold` | `<percent>` | Change CRR self-dashboard warning threshold (default `5`) |
+| `--self-memory-threshold` | `<MiB>` | Change CRR self-dashboard warning threshold (default `128`) |
 | `-v`, `--verbose` | None | Print diagnostics to stderr (parsed command, limits, per-run status/timing, CRR's own supervision CPU cost); stdout reports stay parseable |
 
 ### Practical Usage Examples
@@ -237,6 +244,16 @@ bin\crr.exe [options] "<command>"
    bin\crr.exe -n 10 --analyze --wall-time-threshold 0.5 -- bin\sleep_delay.exe 300
    ```
    `--analyze` requires at least two runs. Without an explicit `--wall-time-threshold`, runs at or above the benchmark mean are marked. EMA uses alpha `0.30`; Z-score marks `|z| >= 2.0`.
+7. **Benchmark Lab resource limits** (resource results go to stderr; reports remain unchanged):
+   ```cmd
+   bin\crr.exe -n 5 -f json --cpu-threshold 80 --memory-threshold 512 -- bin\cpu_burn.exe 300
+   ```
+   Each completed run is marked `OVER` when CPU utilization is at least 80% of one core or peak root-process working set reaches 512 MiB. Configure either or both limits; neither is enabled by default.
+8. **CRR self-performance dashboard** (printed to stderr after the run):
+   ```cmd
+   bin\crr.exe --self-cpu-threshold 5 --self-memory-threshold 128 -- bin\sleep_delay.exe 1000
+   ```
+   This reports CRR's own CPU percentage and peak resident memory, marking either metric `HIGH` only when it exceeds its limit. Defaults are 5% CPU and 128 MiB.
 
 ### Benchmark analysis algorithms
 
@@ -267,6 +284,18 @@ For each completed run, CRR prints one analysis row to **stderr**. The columns a
 
 The regular report remains separate: human output still shows its usual aggregate metrics, while JSON and CSV keep their existing schemas and are not mixed with analysis text. With `-o`, the selected report file contains only that regular report; analysis is still printed to stderr. These algorithms analyze **wall time only** in the CLI: CPU, memory, page-fault, and I/O report values are unchanged and are not classified by these flags.
 
+### Performance dashboards
+
+| Component | Purpose and output | Default warning behavior |
+| :--- | :--- | :--- |
+| **Performance Dashboard (GUI, live)** | During execution the status bar refreshes about every 25 ms with elapsed time, CPU utilization over the latest polling interval, and the target process's current working set. The first CPU sample covers elapsed time since launch. When Job Object tracking is enabled, live CPU includes the process tree; the current RSS reading is for the root process. | Shows `HIGH` when CPU is **above 80% of one core** or root RSS is **above 512 MiB**. These GUI defaults are fixed; CLI resource limits configure CLI alerts and do not change the GUI. CPU may exceed 100% when the process tree uses multiple cores; short polling windows may show some sampling jitter. |
+| **Benchmark Lab (CLI, live + completed runs)** | Configured `--cpu-threshold` / `--memory-threshold` limits trigger one live stderr alert when crossed (CPU interval utilization / current root RSS), then print per-run CPU utilization and peak root-process working set with `OVER` / `within` status. CPU percentage uses a one-core basis and can exceed 100% for multi-core workloads. This runs alongside `--analyze` if both are requested. | Optional: no resource warning is calculated unless a corresponding limit is configured. A limit is reached at equality. Warnings do not change the command's exit code or report schema. |
+| **CRR Self-Performance (CLI)** | After each command/benchmark, prints CRR's own CPU use as `CRR CPU time / total CRR wall time` and its peak working set. This measures observer overhead, not target usage. | Always reports status; `HIGH` when CPU exceeds 5% or CRR peak RSS exceeds 128 MiB by default. Override with `--self-cpu-threshold` / `--self-memory-threshold`. Very short commands may show noisier CPU percentages due to Windows CPU-time counter granularity. |
+
+All three diagnostics go to **stderr**, keeping human/JSON/CSV reports and `-o` files unchanged. The live GUI status is transient; the final formatted report continues to show its existing end-of-run metrics.
+
+**Implementation locations (current source lines):** EMA is `crr_compute_ema()` in `src/core/crr_stats.c:140`; Z-score detection is `crr_detect_zscore_outliers()` at `:156`; absolute threshold detection is `crr_detect_threshold()` at `:194`. CLI algorithm orchestration/output is `print_benchmark_analysis()` in `src/cli/main.c:50`; completed-run checks are in `print_benchmark_resource_limits()` at `:100`; live CLI alerts are emitted by `cli_live_alert_cb()` at `:140` and wired by `execute_with_cli_monitoring()` at `:162`; CRR self metrics and warnings are in `print_self_performance_dashboard()` at `:234`. Live Windows CPU sampling is in `src/core/crr_executor_win.c:535-540`; GUI alert limits are `src/gui/gui_main.c:75-76` and status rendering is at `:821-829`.
+
 **Observed performance:** On Windows 11 x64 with GCC 15.2.0 (`-O2`) and a 12th Gen Intel Core i5-12450HX, a local microbenchmark processed the same 1,000,000-value series 20 times. Average API times per pass were **2.082 ms** for threshold detection, **3.841 ms** for EMA, and **10.463 ms** for Z-score. These timings depend on hardware/compiler; asymptotically, all three are `O(n)`. Z-score takes longer because it calculates sample mean/variance and then scores the series, while threshold detection does comparisons only.
 
 ---
@@ -285,6 +314,7 @@ bin\crr_gui.exe
 - **Execution Settings**: Numeric fields for Timeout and Benchmark Repeat count, plus checkboxes for Job Object tree tracking and output capture.
 - **Input Validation**: The timeout and repeat fields accept digits only (`0` = no timeout, repeat 1–10000). Letters, signs, or out-of-range values raise an `Invalid Input` message naming the field and return focus to it.
 - **Worker Thread Execution**: Commands run on an asynchronous worker thread so the GUI remains 100% responsive with live timer and memory updates.
+- **Live Target Dashboard**: About every 25 ms, the status line shows elapsed time, CPU utilization, and current root-process RSS; `HIGH` marks CPU above 80% or RSS above 512 MiB.
 - **Real-Time Metrics Grid**: A 12-row dual-column ListView for a single run, switching to mean/min/max/std-dev rows for a benchmark.
 - **Log / Output Console**: Monospaced console view displaying child stdout, stderr, and the generated report with proper line breaks.
 - **Export Toolbar**: Native dialogs to export results to **JSON**, **CSV**, or copy the report directly to the Windows Clipboard.
@@ -296,7 +326,7 @@ Closing the window while a command is running cancels it, waits for the worker t
 
 ## 9. Testing and Validation
 
-CRR includes an automated test runner (`bin\test_runner.exe`) containing **89 test assertions** across 17 test suites. The runner links the same `libcrr.a` used by the CLI and drives real child processes, so timings, exit codes, Job Object counts, and pipe behavior are genuine measurements rather than mocks. The process exits 0 when every assertion passes and 1 otherwise.
+CRR includes an automated test runner (`bin\test_runner.exe`) containing **96 test assertions** across 17 test suites. The runner links the same `libcrr.a` used by the CLI and drives real child processes, so timings, exit codes, Job Object counts, pipe behavior, live and completed-run resource warnings, and CRR self-performance reporting are genuine measurements rather than mocks. The process exits 0 when every assertion passes and 1 otherwise.
 
 To run the complete test suite:
 ```cmd
@@ -310,7 +340,7 @@ mingw32-make test
 Expected last lines:
 ```
 ====================================================================
- TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
+ TEST SUMMARY: Total: 96 | Passed: 96 | Failed: 0
 ====================================================================
 ```
 
@@ -321,7 +351,7 @@ Expected last lines:
 4. **EMA, Z-Score & Threshold Analysis** (19): verifies smoothing values, anomaly flags, threshold equality, and invalid/degenerate inputs.
 5. **JSON & CSV Serialization** (6): verifies valid schema generation, headers, and aggregate/per-run rows.
 6. **Serializer Escaping** (8): verifies JSON escaping of Windows backslashes/quotes and RFC 4180 quote doubling in CSV.
-7. **Error Handling & Validation** (8): NULL/empty commands, undersized buffers, unwritable output paths, malformed and non-finite timeout values, and a present CLI binary.
+7. **Error Handling & Validation** (15): NULL/empty commands, undersized buffers, unwritable output paths, malformed/non-finite CLI limits, live and completed-run resource warnings, and a present CLI binary.
 8. **Exit Code Propagation** (2): verifies accurate reporting of both exit 0 and non-zero exit codes (e.g. exit 42).
 9. **Wall-Clock Accuracy** (3): verifies timer duration under thread sleep workloads with near-zero CPU.
 10. **CPU Time & Utilization** (2): verifies CPU burn load matches user CPU time and utilization calculations.
@@ -340,7 +370,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture_gui.ps1
 ```
 The resulting images are referenced by [REPORT.md](./REPORT.md) §6.1.
 
-Interactive behavior is asserted separately by `tools\test_gui_interactions.ps1` (22 checks), which presses Enter in the command field, resizes the window and verifies every control reflows and returns to its original rectangle, rejects invalid timeout/repeat values with a field-specific message, runs a 2-run benchmark, verifies export actions are disabled during a run and restored afterwards, checks that a cancelled benchmark counts only completed runs, cancels a 6 s run, and closes the window mid-run:
+Interactive behavior is asserted separately by `tools\test_gui_interactions.ps1` (24 checks), which verifies live CPU/RSS telemetry and high-CPU warnings, presses Enter in the command field, resizes the window and verifies every control reflows and returns to its original rectangle, rejects invalid timeout/repeat values with a field-specific message, runs a 2-run benchmark, verifies export actions are disabled during a run and restored afterwards, checks that a cancelled benchmark counts only completed runs, cancels a 6 s run, and closes the window mid-run:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_gui_interactions.ps1
 ```

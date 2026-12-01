@@ -71,6 +71,10 @@
 #define IDC_METRICS_LIST       1020
 #define IDC_OUTPUT_LOG         1021
 
+/* GUI alerts are deliberately fixed defaults; CLI Benchmark Lab limits are configurable. */
+#define LIVE_TARGET_CPU_LIMIT_PCT 80.0
+#define LIVE_TARGET_RSS_LIMIT_BYTES (512ULL * 1024ULL * 1024ULL)
+
 /**
  * @brief Global application state structure.
  */
@@ -93,6 +97,12 @@ typedef struct {
     size_t multi_runs_count;            /**< Total count of benchmark runs */
     char last_human_report[8192];       /**< Formatted human-readable report text */
 } gui_state_t;
+
+typedef struct {
+    double elapsed;
+    double cpu_utilization_pct;
+    uint64_t rss;
+} prog_info_t;
 
 static gui_state_t g_state;
 static HFONT g_hFontUI = NULL;
@@ -118,20 +128,21 @@ static void set_run_controls_enabled(HWND hwnd, bool idle) {
  *
  * Allocates a small telemetry parcel and dispatches it asynchronously via PostMessage.
  */
-static void worker_progress_cb(void *user_data, double elapsed_sec, uint64_t current_rss_bytes) {
+static void worker_progress_cb(void *user_data,
+                               double elapsed_sec,
+                               double current_cpu_utilization_pct,
+                               uint64_t current_rss_bytes) {
     gui_state_t *state = (gui_state_t*)user_data;
     if (!state || !state->hwnd) return;
-
-    typedef struct {
-        double elapsed;
-        uint64_t rss;
-    } prog_info_t;
 
     prog_info_t *info = (prog_info_t*)malloc(sizeof(prog_info_t));
     if (info) {
         info->elapsed = elapsed_sec;
+        info->cpu_utilization_pct = current_cpu_utilization_pct;
         info->rss = current_rss_bytes;
-        PostMessageA(state->hwnd, WM_CRR_PROGRESS, 0, (LPARAM)info);
+        if (!PostMessageA(state->hwnd, WM_CRR_PROGRESS, 0, (LPARAM)info)) {
+            free(info);
+        }
     }
 }
 
@@ -808,14 +819,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         /* Periodic progress update from background worker thread */
         case WM_CRR_PROGRESS: {
-            typedef struct { double elapsed; uint64_t rss; } prog_info_t;
             prog_info_t *info = (prog_info_t*)lParam;
             if (info) {
                 char stat_buf[256];
                 char rss_buf[64];
                 crr_format_bytes(info->rss, rss_buf, sizeof(rss_buf));
-                snprintf(stat_buf, sizeof(stat_buf), "Status: Executing... (Elapsed: %.2fs | Current RSS: %s)",
-                         info->elapsed, rss_buf);
+                /* Mark target pressure immediately without changing the execution outcome. */
+                bool high_cpu = info->cpu_utilization_pct > LIVE_TARGET_CPU_LIMIT_PCT;
+                bool high_rss = info->rss > LIVE_TARGET_RSS_LIMIT_BYTES;
+                snprintf(stat_buf, sizeof(stat_buf),
+                         "Status: Live target | %.2fs | CPU %.1f%%%s | RSS %s%s",
+                         info->elapsed, info->cpu_utilization_pct,
+                         high_cpu ? " HIGH" : "", rss_buf, high_rss ? " HIGH" : "");
                 SetDlgItemTextA(hwnd, IDC_STATUS_LABEL, stat_buf);
                 free(info);
             }

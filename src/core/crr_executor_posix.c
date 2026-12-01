@@ -17,7 +17,8 @@
  *      * ru_utime: User mode CPU time (seconds + microseconds).
  *      * ru_stime: System/Kernel mode CPU time.
  *      * ru_maxrss: Peak resident set size (KiB on Linux, Bytes on BSD/macOS).
- *      * ru_minflt + ru_majflt: Soft (minor) and hard (major) page faults.
+ *      * ru_minflt + ru_majflt: Adds minor and major faults into the public total;
+ *        CRR does not expose a separate soft/hard breakdown.
  *      * ru_inblock / ru_oublock: Block I/O operations.
  *
  * 4. Interprocess Communication & Pipe Drainage:

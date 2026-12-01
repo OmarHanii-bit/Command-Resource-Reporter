@@ -23,8 +23,13 @@ typedef struct {
     double target_cpu_pct;
     double target_cpu_ema_pct;
     uint64_t target_rss_bytes;
+    double target_rss_ema_bytes;
     double crr_cpu_pct;
     uint64_t crr_rss_bytes;
+    double target_cpu_limit_pct;
+    double target_rss_limit_mib;
+    double crr_cpu_limit_pct;
+    double crr_rss_limit_mib;
     bool crr_sample_valid;
 } crr_chart_live_sample_t;
 
@@ -33,6 +38,7 @@ HWND crr_chart_create(HWND parent, HINSTANCE instance, int control_id,
                       int x, int y, int width, int height);
 void crr_chart_reset_live(HWND chart);
 bool crr_chart_add_live_sample(HWND chart, const crr_chart_live_sample_t *sample);
-bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count);
+bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count,
+                             double wall_time_threshold_sec, bool custom_threshold);
 
 #endif

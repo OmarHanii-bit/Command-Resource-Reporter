@@ -6,11 +6,10 @@ The source-file comments link here for the end-to-end workflow.
 
 ## 1. Build the project
 
-Run these commands from the repository root in Windows Command Prompt or
-PowerShell. The Windows build requires MinGW-w64 GCC and `windres` on `PATH`.
+Open Windows Command Prompt or PowerShell in the repository root. The Windows
+build requires MinGW-w64 GCC and `windres` on `PATH`.
 
 ```cmd
-cd /d "C:\Command Resource Reporter"
 build.bat
 ```
 
@@ -32,9 +31,10 @@ mingw32-make all
 mingw32-make test
 ```
 
-On POSIX systems, `make all` builds the CLI and tests; the Windows-only Win32
-GUI target is skipped. `mingw32-make clean` removes generated `bin` and `build`
-directories.
+The Makefile includes a POSIX path (`make all` / `make test`) that skips the
+Windows-only Win32 GUI, but that path has **not been built or run on Linux/macOS
+for this submission**. The verified build and test results are Windows-only.
+`mingw32-make clean` removes generated `bin` and `build` directories on Windows.
 
 ## 2. Run the CLI
 
@@ -105,7 +105,7 @@ The algorithms consume repeated wall-time samples in execution order.
 | :--- | :--- | :--- |
 | Exponential Moving Average (EMA) | `E1 = x1`; `Et = alpha * xt + (1 - alpha) * E(t-1)`. CRR uses `alpha = 0.30`. | Smooths timing noise and follows recent trends. A higher EMA means the smoothed durations are increasing; EMA is not an anomaly verdict. |
 | Z-score outlier detection | `zi = (xi - mean) / sample_stddev`; CRR marks `abs(zi) >= 2.0`. | Positive scores are slower than the batch mean; negative scores are faster. A marked sample is unusual relative to this batch, not necessarily over a service budget. Constant or insufficient samples do not produce outliers. |
-| Threshold detection | Mark when `xi >= threshold`. | Flags absolute budget crossings. With `--wall-time-threshold`, the supplied seconds are used; otherwise the CLI and GUI benchmark chart use that batch's mean as the reference. Equality is a hit. |
+| Threshold detection | Mark when `xi >= threshold`. | Flags absolute budget crossings. With `--wall-time-threshold`, the CLI uses the supplied seconds; otherwise the CLI and GUI use the batch mean. The GUI's **Analysis Settings...** can supply a custom threshold. Equality is a hit. |
 
 Together, EMA shows trend, Z-score shows relative deviation, and threshold
 detection shows an absolute limit crossing. One run can have any combination
@@ -126,7 +126,7 @@ Launch the native application:
 
 For a reproducible single-run demonstration:
 
-1. Set **Working directory** to `C:\Command Resource Reporter\bin`.
+1. Set **Working directory** to `.\bin` (relative to the repository root).
 2. Enter `cpu_burn.exe 3000` (or click the **CPU Burn** preset).
 3. Leave **Repeat count** at `1`, then click **Run Benchmark / Report**.
 4. Observe the live graph while the workload runs. When it finishes, the
@@ -152,25 +152,40 @@ pane shows the completed-run graphs above the benchmark report.
   run starts a new live sample history.
 - Timeout and repeat count accept whole numbers. `0` means no timeout; repeat
   count must be between 1 and 10,000.
+- **Analysis Settings...** opens a validated dialog for five finite,
+  non-negative values: wall-time threshold (seconds; blank selects the
+  benchmark mean), target CPU warning (%), target RSS warning (MiB), CRR self
+  CPU warning (%), and CRR self RSS warning (MiB). Defaults are 80% / 512 MiB
+  for the target and 5% / 128 MiB for CRR. Settings are snapshotted when a run
+  starts, so edits apply to later runs and exports reflect the settings used
+  by the completed run.
+- For multi-run GUI exports, JSON adds `resource_warning_limits` and an
+  `analysis` object containing EMA values, Z-scores/outlier flags, and the
+  threshold value/source/hits. CSV appends `wall_time_ema_sec`,
+  `wall_time_z_score`, `wall_time_outlier`, `wall_time_threshold_sec`,
+  `wall_time_threshold_hit`, and the four target/CRR warning-limit columns.
+  Original JSON fields and CSV columns are retained. For a single run, JSON
+  records `analysis: null`; CSV analysis cells are empty.
 
 ### What each GUI graph means
 
 | Graph / indicator | Data shown | Color and decision rule |
 | :--- | :--- | :--- |
 | Live target CPU | CPU utilization samples during execution | Blue = raw interval CPU; orange = EMA with alpha `0.30` |
-| Live target memory | Current root-process resident working set over time | Green line; displayed in MiB |
-| Live self-performance gauges | CRR process CPU and current RSS while supervising | Red when CRR CPU is above 5% or current RSS is above 128 MiB |
-| Benchmark wall time | One measured duration per completed run, EMA, and batch-mean reference | Blue = measurements; orange = EMA; dashed line = mean; red circle = `|z| >= 2`; purple square = at/above the mean threshold |
+| Live target memory | Current root-process resident working set over time | Green = raw RSS; orange = EMA with alpha `0.30`; displayed in MiB |
+| Live self-performance gauges | CRR process CPU and current RSS while supervising | Red when CRR CPU or current RSS is above its configured limit (defaults: 5% / 128 MiB) |
+| Benchmark wall time | One measured duration per completed run, EMA, and configured threshold | Blue = measurements; orange = EMA; dashed line = custom limit or mean; red circle = `|z| >= 2`; purple square = at/above the selected threshold |
 | Benchmark CPU | Target CPU utilization per run | Green line |
 | Benchmark peak RSS | Target peak resident working set per run | Purple line |
 
-The live chart keeps at most 120 samples in a fixed-size ring. The target CPU
-status uses a fixed GUI warning threshold of **above 80% of one core**; current
-root-process RSS is marked `HIGH` above **512 MiB**. These are separate from
-the CLI's configurable resource thresholds. The self-performance gauges use
-**5% CPU** and **128 MiB current RSS** warning defaults. The chart and live
-status are monitoring views; the final text report keeps its established
-metrics and schema.
+The live chart keeps at most 120 samples in a fixed-size ring. CPU and RSS
+each display raw samples alongside an incremental EMA. The target CPU warning
+defaults to **above 80% of one core**; current root-process RSS defaults to
+`HIGH` above **512 MiB**. The self-performance gauges default to **5% CPU**
+and **128 MiB current RSS**. All four limits can be changed through
+**Analysis Settings...**; the GUI's wall-time threshold is configurable there
+as well. The chart and live status are monitoring views; the final text report
+keeps its established metrics and schema.
 
 The GUI's CRR CPU percentage is CRR process CPU time divided by the total
 supervised target wall time. The CLI reports its own CPU and peak RSS after
@@ -198,7 +213,7 @@ The script saves PNGs to `docs\screenshots\`:
 | `02_gui_results.png` | Single-run graph, metrics, and text report |
 | `03_gui_benchmark.png` | Three-run comparison graph, statistics, and report |
 | `04_gui_launch_failure.png` | Missing command is reported as a launch failure |
-| `05_gui_live_chart.png` | Live target CPU/EMA and RSS with self-performance gauges |
+| `05_gui_live_chart.png` | Live target raw/EMA CPU and RSS with self-performance gauges |
 | `06_gui_benchmark_chart.png` | Expanded completed-run comparison graph |
 
 These are screenshots of actual executions, not illustrative/mock data. The
@@ -220,17 +235,23 @@ mingw32-make test
 The runner covers formatting, statistics and algorithms, serialization,
 threshold validation, CLI output channels, timing, CPU, memory, timeout,
 captured output, pipe-drain regressions, exit codes, and Windows process-tree
-tracking (96 assertions across 17 suites). Its final summary reports passed
+tracking (98 assertions across 17 suites). Its final summary reports passed
 and failed assertions; a nonzero failure count means the suite failed.
 
-For real-GUI interaction checks, after building, run:
+For real-GUI interaction checks (including settings validation, custom
+threshold use, JSON/CSV saved-content checks, empty/single-sample charts, and
+responsiveness while the live sample ring wraps), after building, run:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\test_gui_interactions.ps1
 ```
 
-The interaction script checks live metrics and charts, report/chart layout,
-resizing, invalid inputs, export gating, cancellation, and close behavior.
+The interaction script runs 57 checks covering live metrics and charts,
+report/chart layout, resizing, execution and analysis-setting validation,
+custom thresholds, Save As cancellation and overwrite confirmation, JSON/CSV
+exported analysis contents, Copy Report with pre-test clipboard restoration,
+export gating, cancellation, and close behavior. Clipboard checks are skipped
+if the original clipboard formats cannot be safely preserved.
 
 ## 7. Source-file execution map
 
@@ -247,7 +268,7 @@ resizing, invalid inputs, export gating, cancellation, and close behavior.
 | `include\crr_version.h` | Shares version and product metadata between binaries. |
 | `src\cli\main.c` | Parses CLI options, supervises commands, and routes reports/diagnostics. |
 | `src\core\crr_executor_win.c` | Windows process creation, Job Objects, live CPU/RSS, timing, pipes, memory, and I/O metrics. |
-| `src\core\crr_executor_posix.c` | POSIX process lifecycle and available resource metrics; GUI live target sampling is Windows-only. |
+| `src\core\crr_executor_posix.c` | Included POSIX process lifecycle and available resource metrics; build/runtime are unvalidated, and GUI live target sampling is Windows-only. |
 | `src\core\crr_stats.c` | Calculates benchmark summaries and the three analysis algorithms. |
 | `src\core\crr_formatter.c` | Serializes metric structures as human-readable, JSON, or CSV reports. |
 | `src\gui\gui_main.c` | Owns the GUI controls, background worker, results table/report pane, live telemetry, and pane layout. |

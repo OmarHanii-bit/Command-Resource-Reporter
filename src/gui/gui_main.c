@@ -52,6 +52,9 @@
 #include <string.h>
 #include <stdbool.h>
 #include <inttypes.h>
+#include <errno.h>
+#include <math.h>
+#include <stdarg.h>
 
 /* Custom Application Window Messages */
 #define WM_CRR_PROGRESS (WM_USER + 101)
@@ -82,13 +85,27 @@
 #define IDC_BTN_CHART          1022
 #define IDC_SELF_STATUS_LABEL  1023
 #define IDC_BENCHMARK_CHART    1024
+#define IDC_BTN_ANALYSIS_SETTINGS 1025
 
-/* Dashboard thresholds match the CLI defaults; the GUI keeps these fixed. */
-#define LIVE_TARGET_CPU_LIMIT_PCT 80.0
-#define LIVE_TARGET_RSS_LIMIT_BYTES (512ULL * 1024ULL * 1024ULL)
-#define LIVE_CRR_CPU_LIMIT_PCT 5.0
-#define LIVE_CRR_RSS_LIMIT_BYTES (128ULL * 1024ULL * 1024ULL)
+#define IDC_ANALYSIS_WALL_TIME  2001
+#define IDC_ANALYSIS_TARGET_CPU 2002
+#define IDC_ANALYSIS_TARGET_RSS 2003
+#define IDC_ANALYSIS_SELF_CPU   2004
+#define IDC_ANALYSIS_SELF_RSS   2005
+#define IDC_ANALYSIS_APPLY      2006
+#define IDC_ANALYSIS_CANCEL     2007
+
+#define GUI_ANALYSIS_SETTINGS_CLASS "CRR_AnalysisSettingsClass"
+#define GUI_DEFAULT_TARGET_CPU_LIMIT_PCT 80.0
+#define GUI_DEFAULT_TARGET_RSS_LIMIT_MIB 512.0
+#define GUI_DEFAULT_SELF_CPU_LIMIT_PCT 5.0
+#define GUI_DEFAULT_SELF_RSS_LIMIT_MIB 128.0
+#define GUI_MAX_WALL_TIME_LIMIT_SEC 1000000000.0
+#define GUI_MAX_CPU_LIMIT_PCT 1000000.0
+#define GUI_MAX_RSS_LIMIT_MIB 1000000000.0
 #define GUI_EMA_ALPHA 0.30
+#define GUI_ZSCORE_CUTOFF 2.0
+#define GUI_BYTES_PER_MIB 1048576.0
 
 /**
  * @brief Global application state structure.
@@ -114,6 +131,8 @@ typedef struct {
 
     double live_cpu_ema_pct;            /**< EMA of live target CPU samples */
     bool live_cpu_ema_initialized;      /**< Whether the live EMA has its first sample */
+    double live_rss_ema_bytes;          /**< EMA of live target RSS samples */
+    bool live_rss_ema_initialized;      /**< Whether the RSS EMA has its first sample */
     uint64_t self_cpu_start_100ns;      /**< CRR process CPU baseline for current operation */
     bool self_cpu_start_valid;          /**< Whether the CRR CPU baseline was sampled */
     double self_elapsed_before_current_sec; /**< Target wall time from earlier benchmark runs */
@@ -128,8 +147,21 @@ typedef struct {
     bool self_sample_initialized;       /**< Whether the worker has sampled CRR yet */
     bool self_sample_valid;             /**< Whether cached CRR self metrics are valid */
     HWND hChart;                        /**< Embedded GDI chart child control */
+    HWND hAnalysisSettings;             /**< Optional modal analysis settings window */
     bool chart_expanded;                /**< Whether the chart fills the results pane */
     bool chart_data_available;          /**< Whether the chart has at least one sample */
+    bool wall_time_threshold_custom;    /**< Whether the user supplied a wall-time limit */
+    double wall_time_threshold_sec;     /**< Custom wall-time benchmark threshold */
+    double target_cpu_limit_pct;        /**< Live target CPU warning threshold */
+    double target_rss_limit_mib;        /**< Live target RSS warning threshold */
+    double self_cpu_limit_pct;          /**< CRR self CPU warning threshold */
+    double self_rss_limit_mib;          /**< CRR self RSS warning threshold */
+    bool last_run_wall_time_threshold_custom;
+    double last_run_wall_time_threshold_sec;
+    double last_run_target_cpu_limit_pct;
+    double last_run_target_rss_limit_mib;
+    double last_run_self_cpu_limit_pct;
+    double last_run_self_rss_limit_mib;
     bool live_sample_initialized;       /**< Whether target live values have been received */
     double last_target_cpu_pct;         /**< Latest target CPU sample */
     uint64_t last_target_rss_bytes;     /**< Latest target current RSS sample */
@@ -194,8 +226,8 @@ static void set_self_status(HWND hwnd, bool valid, double cpu_pct,
 
     crr_format_bytes(current_rss, current_buf, sizeof(current_buf));
     crr_format_bytes(peak_rss, peak_buf, sizeof(peak_buf));
-    bool high_cpu = cpu_pct > LIVE_CRR_CPU_LIMIT_PCT;
-    bool high_rss = current_rss > LIVE_CRR_RSS_LIMIT_BYTES;
+    bool high_cpu = cpu_pct > g_state.self_cpu_limit_pct;
+    bool high_rss = (double)current_rss / GUI_BYTES_PER_MIB > g_state.self_rss_limit_mib;
     snprintf(status, sizeof(status),
              "CRR self-performance: CPU %.1f%%%s | RSS %s%s | Peak %s",
              cpu_pct, high_cpu ? " HIGH" : "", current_buf,
@@ -216,6 +248,7 @@ static void set_run_controls_enabled(HWND hwnd, bool idle) {
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_EXPORT_JSON), idle);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_EXPORT_CSV), idle);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_COPY_REPORT), idle);
+    EnableWindow(GetDlgItem(hwnd, IDC_BTN_ANALYSIS_SETTINGS), idle);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), g_state.chart_data_available);
 }
 
@@ -367,6 +400,246 @@ static void set_log_text(HWND hLog, const char *text) {
     SetWindowTextA(hLog, text);
     SendMessageA(hLog, EM_SETSEL, 0, 0);
     SendMessageA(hLog, EM_SCROLLCARET, 0, 0);
+}
+
+typedef struct {
+    size_t count;
+    double threshold_sec;
+    double *ema;
+    double *z_scores;
+    bool *outliers;
+    bool *threshold_hits;
+} gui_analysis_t;
+
+static void free_gui_analysis(gui_analysis_t *analysis) {
+    if (!analysis) return;
+    free(analysis->ema);
+    free(analysis->z_scores);
+    free(analysis->outliers);
+    free(analysis->threshold_hits);
+    memset(analysis, 0, sizeof(*analysis));
+}
+
+static bool build_gui_analysis(const crr_metrics_t *runs, size_t count,
+                               bool custom_threshold, double threshold_sec,
+                               gui_analysis_t *analysis) {
+    if (!runs || count < 2 || !analysis ||
+        count > SIZE_MAX / sizeof(double) ||
+        count > SIZE_MAX / sizeof(bool)) {
+        return false;
+    }
+
+    double *wall_times = (double*)malloc(count * sizeof(*wall_times));
+    analysis->ema = (double*)malloc(count * sizeof(*analysis->ema));
+    analysis->z_scores = (double*)malloc(count * sizeof(*analysis->z_scores));
+    analysis->outliers = (bool*)malloc(count * sizeof(*analysis->outliers));
+    analysis->threshold_hits = (bool*)malloc(count * sizeof(*analysis->threshold_hits));
+    if (!wall_times || !analysis->ema || !analysis->z_scores ||
+        !analysis->outliers || !analysis->threshold_hits) {
+        free(wall_times);
+        free_gui_analysis(analysis);
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) wall_times[i] = runs[i].wall_time_sec;
+
+    crr_stats_summary_t summary;
+    crr_compute_stats(runs, count, &summary);
+    analysis->threshold_sec = custom_threshold
+        ? threshold_sec : summary.wall_time.mean;
+    bool valid = isfinite(analysis->threshold_sec) &&
+        crr_compute_ema(wall_times, count, GUI_EMA_ALPHA, analysis->ema) == 0 &&
+        crr_detect_zscore_outliers(wall_times, count, GUI_ZSCORE_CUTOFF,
+                                   analysis->z_scores, analysis->outliers) == 0 &&
+        crr_detect_threshold(wall_times, count, analysis->threshold_sec,
+                             analysis->threshold_hits) == 0;
+    free(wall_times);
+    if (!valid) {
+        free_gui_analysis(analysis);
+        return false;
+    }
+    analysis->count = count;
+    return true;
+}
+
+static bool append_format(char *buffer, size_t capacity, size_t *offset,
+                          const char *format, ...) {
+    if (!buffer || !offset || *offset >= capacity) return false;
+    va_list args;
+    va_start(args, format);
+    int written = vsnprintf(buffer + *offset, capacity - *offset, format, args);
+    va_end(args);
+    if (written < 0 || (size_t)written >= capacity - *offset) return false;
+    *offset += (size_t)written;
+    return true;
+}
+
+static bool append_bytes(char *buffer, size_t capacity, size_t *offset,
+                         const char *text, size_t length) {
+    if (!buffer || !offset || !text || *offset >= capacity ||
+        length >= capacity - *offset) {
+        return false;
+    }
+    memcpy(buffer + *offset, text, length);
+    *offset += length;
+    buffer[*offset] = '\0';
+    return true;
+}
+
+static int append_gui_json_metadata(char *json, size_t capacity,
+                                    const gui_analysis_t *analysis) {
+    char *root_end = strrchr(json, '}');
+    if (!root_end) return -1;
+    size_t offset = (size_t)(root_end - json);
+    while (offset > 0 && (json[offset - 1] == '\r' || json[offset - 1] == '\n')) offset--;
+    json[offset] = '\0';
+
+    if (!append_format(json, capacity, &offset,
+                       ",\n  \"resource_warning_limits\": {"
+                       "\"target_cpu_pct\": %.6g, \"target_rss_mib\": %.6g, "
+                       "\"crr_self_cpu_pct\": %.6g, \"crr_self_rss_mib\": %.6g},\n"
+                       "  \"analysis\": ",
+                       g_state.last_run_target_cpu_limit_pct,
+                       g_state.last_run_target_rss_limit_mib,
+                       g_state.last_run_self_cpu_limit_pct,
+                       g_state.last_run_self_rss_limit_mib)) {
+        return -1;
+    }
+    if (!analysis) {
+        return append_format(json, capacity, &offset, "null\n}\n") ? 0 : -1;
+    }
+
+    if (!append_format(json, capacity, &offset,
+                       "{\n"
+                       "    \"ema\": {\"alpha\": %.2f, \"values\": [",
+                       GUI_EMA_ALPHA)) {
+        return -1;
+    }
+    for (size_t i = 0; i < analysis->count; ++i) {
+        if (!append_format(json, capacity, &offset, "%s%.6f",
+                           i ? ", " : "", analysis->ema[i])) return -1;
+    }
+    if (!append_format(json, capacity, &offset,
+                       "]},\n    \"z_score\": {\"cutoff\": %.2f, \"scores\": [",
+                       GUI_ZSCORE_CUTOFF)) {
+        return -1;
+    }
+    for (size_t i = 0; i < analysis->count; ++i) {
+        if (!append_format(json, capacity, &offset, "%s%.6f",
+                           i ? ", " : "", analysis->z_scores[i])) return -1;
+    }
+    if (!append_format(json, capacity, &offset, "], \"outliers\": [")) return -1;
+    for (size_t i = 0; i < analysis->count; ++i) {
+        if (!append_format(json, capacity, &offset, "%s%s",
+                           i ? ", " : "", analysis->outliers[i] ? "true" : "false")) return -1;
+    }
+    if (!append_format(json, capacity, &offset,
+                       "]},\n    \"threshold\": {\"limit_sec\": %.6f, \"source\": \"%s\", \"hits\": [",
+                       analysis->threshold_sec,
+                       g_state.last_run_wall_time_threshold_custom ? "custom" : "batch_mean")) {
+        return -1;
+    }
+    for (size_t i = 0; i < analysis->count; ++i) {
+        if (!append_format(json, capacity, &offset, "%s%s",
+                           i ? ", " : "", analysis->threshold_hits[i] ? "true" : "false")) return -1;
+    }
+    return append_format(json, capacity, &offset, "]}\n  }\n}\n") ? 0 : -1;
+}
+
+static size_t csv_record_end(const char *csv, size_t start, size_t length) {
+    bool quoted = false;
+    for (size_t i = start; i < length; ++i) {
+        if (csv[i] == '"') {
+            if (quoted && i + 1 < length && csv[i + 1] == '"') {
+                i++;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (csv[i] == '\n' && !quoted) {
+            return i;
+        }
+    }
+    return length;
+}
+
+static bool csv_record_run_number(const char *record, size_t length,
+                                  size_t *run_number) {
+    const char *comma = (const char*)memchr(record, ',', length);
+    if (!comma || comma == record) return false;
+    size_t digits = (size_t)(comma - record);
+    if (digits >= 32) return false;
+    char number[32];
+    memcpy(number, record, digits);
+    number[digits] = '\0';
+    errno = 0;
+    char *end = NULL;
+    unsigned long long parsed = strtoull(number, &end, 10);
+    if (errno == ERANGE || end == number || *end != '\0' || parsed > SIZE_MAX) return false;
+    *run_number = (size_t)parsed;
+    return true;
+}
+
+static int append_gui_csv_metadata(char *csv, size_t capacity,
+                                   const gui_analysis_t *analysis) {
+    size_t source_length = strlen(csv);
+    char *output = (char*)malloc(capacity);
+    if (!output) return -1;
+    size_t offset = 0;
+    const char *extra_header =
+        ",wall_time_ema_sec,wall_time_z_score,wall_time_outlier,"
+        "wall_time_threshold_sec,wall_time_threshold_hit,"
+        "target_cpu_warning_limit_pct,target_rss_warning_limit_mib,"
+        "crr_self_cpu_warning_limit_pct,crr_self_rss_warning_limit_mib\n";
+
+    size_t header_end = csv_record_end(csv, 0, source_length);
+    size_t header_length = header_end;
+    if (header_length > 0 && csv[header_length - 1] == '\r') header_length--;
+    bool ok = append_bytes(output, capacity, &offset, csv, header_length) &&
+        append_bytes(output, capacity, &offset, extra_header, strlen(extra_header));
+    size_t record_start = header_end < source_length ? header_end + 1 : source_length;
+
+    while (ok && record_start < source_length) {
+        size_t record_end = csv_record_end(csv, record_start, source_length);
+        size_t record_length = record_end - record_start;
+        if (record_length > 0 && csv[record_start + record_length - 1] == '\r') record_length--;
+        ok = append_bytes(output, capacity, &offset, csv + record_start, record_length);
+
+        size_t run_number = 0;
+        bool has_analysis = analysis &&
+            csv_record_run_number(csv + record_start, record_length, &run_number) &&
+            run_number > 0 && run_number <= analysis->count;
+        if (ok && has_analysis) {
+            size_t i = run_number - 1;
+            ok = append_format(output, capacity, &offset,
+                               ",%.6f,%.6f,%s,%.6f,%s,%.6g,%.6g,%.6g,%.6g\n",
+                               analysis->ema[i], analysis->z_scores[i],
+                               analysis->outliers[i] ? "true" : "false",
+                               analysis->threshold_sec,
+                               analysis->threshold_hits[i] ? "true" : "false",
+                               g_state.last_run_target_cpu_limit_pct,
+                               g_state.last_run_target_rss_limit_mib,
+                               g_state.last_run_self_cpu_limit_pct,
+                               g_state.last_run_self_rss_limit_mib);
+        } else if (ok) {
+            ok = append_format(output, capacity, &offset,
+                               ",,,,,,%.6g,%.6g,%.6g,%.6g\n",
+                               g_state.last_run_target_cpu_limit_pct,
+                               g_state.last_run_target_rss_limit_mib,
+                               g_state.last_run_self_cpu_limit_pct,
+                               g_state.last_run_self_rss_limit_mib);
+        }
+        record_start = record_end < source_length ? record_end + 1 : source_length;
+    }
+
+    if (ok) memcpy(csv, output, offset + 1);
+    free(output);
+    return ok ? 0 : -1;
+}
+
+static size_t gui_export_capacity(size_t run_count) {
+    const size_t base = 32768;
+    const size_t per_run = 512;
+    if (run_count > (SIZE_MAX - base) / per_run) return 0;
+    return base + run_count * per_run;
 }
 
 static WNDPROC g_cmdEditProc = NULL;
@@ -867,6 +1140,216 @@ static bool parse_uint_field(const char *text, uint32_t max, uint32_t *out) {
     return true;
 }
 
+static bool parse_nonnegative_double_field(const char *text, double max,
+                                           bool allow_empty, bool *specified,
+                                           double *out) {
+    if (!text || !specified || !out) return false;
+    while (*text == ' ' || *text == '\t') text++;
+    if (*text == '\0') {
+        *specified = false;
+        return allow_empty;
+    }
+    if (*text == '-') return false;
+
+    errno = 0;
+    char *end = NULL;
+    double value = strtod(text, &end);
+    if (end == text || errno == ERANGE || !isfinite(value) || value < 0.0 || value > max) {
+        return false;
+    }
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\0') return false;
+
+    *specified = true;
+    *out = value;
+    return true;
+}
+
+static void set_settings_edit_text(HWND settings, int id, double value) {
+    char text[64];
+    snprintf(text, sizeof(text), "%.6g", value);
+    SetDlgItemTextA(settings, id, text);
+}
+
+static LRESULT CALLBACK analysis_settings_proc(HWND hwnd, UINT msg,
+                                                WPARAM wParam, LPARAM lParam) {
+    (void)lParam;
+    switch (msg) {
+        case WM_CREATE: {
+            static const struct {
+                const char *label;
+                int id;
+                int y;
+            } fields[] = {
+                { "Wall-time threshold (sec; blank = batch mean):", IDC_ANALYSIS_WALL_TIME, 18 },
+                { "Target CPU warning limit (%):", IDC_ANALYSIS_TARGET_CPU, 54 },
+                { "Target RSS warning limit (MiB):", IDC_ANALYSIS_TARGET_RSS, 90 },
+                { "CRR self CPU warning limit (%):", IDC_ANALYSIS_SELF_CPU, 126 },
+                { "CRR self RSS warning limit (MiB):", IDC_ANALYSIS_SELF_RSS, 162 }
+            };
+            for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+                HWND label = CreateWindowA("STATIC", fields[i].label,
+                                           WS_VISIBLE | WS_CHILD | SS_LEFT,
+                                           15, fields[i].y + 3, 310, 22,
+                                           hwnd, NULL, NULL, NULL);
+                HWND edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
+                                            WS_VISIBLE | WS_CHILD | ES_AUTOHSCROLL,
+                                            335, fields[i].y, 160, 24,
+                                            hwnd, (HMENU)(INT_PTR)fields[i].id, NULL, NULL);
+                if (!label || !edit) {
+                    MessageBoxA(hwnd, "Unable to create the analysis settings controls.",
+                                "Settings Error", MB_OK | MB_ICONERROR);
+                    return -1;
+                }
+                SendMessageA(label, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+                SendMessageA(edit, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+            }
+
+            if (g_state.wall_time_threshold_custom) {
+                set_settings_edit_text(hwnd, IDC_ANALYSIS_WALL_TIME,
+                                       g_state.wall_time_threshold_sec);
+            }
+            set_settings_edit_text(hwnd, IDC_ANALYSIS_TARGET_CPU,
+                                   g_state.target_cpu_limit_pct);
+            set_settings_edit_text(hwnd, IDC_ANALYSIS_TARGET_RSS,
+                                   g_state.target_rss_limit_mib);
+            set_settings_edit_text(hwnd, IDC_ANALYSIS_SELF_CPU,
+                                   g_state.self_cpu_limit_pct);
+            set_settings_edit_text(hwnd, IDC_ANALYSIS_SELF_RSS,
+                                   g_state.self_rss_limit_mib);
+
+            HWND note = CreateWindowA("STATIC",
+                                      "The wall-time limit applies to completed benchmark runs.",
+                                      WS_VISIBLE | WS_CHILD | SS_LEFT,
+                                      15, 204, 480, 22, hwnd, NULL, NULL, NULL);
+            HWND apply = CreateWindowA("BUTTON", "Apply",
+                                       WS_VISIBLE | WS_CHILD | BS_DEFPUSHBUTTON,
+                                       335, 248, 75, 28, hwnd,
+                                       (HMENU)(INT_PTR)IDC_ANALYSIS_APPLY, NULL, NULL);
+            HWND cancel = CreateWindowA("BUTTON", "Cancel",
+                                        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
+                                        420, 248, 75, 28, hwnd,
+                                        (HMENU)(INT_PTR)IDC_ANALYSIS_CANCEL, NULL, NULL);
+            if (!note || !apply || !cancel) {
+                MessageBoxA(hwnd, "Unable to create the analysis settings controls.",
+                            "Settings Error", MB_OK | MB_ICONERROR);
+                return -1;
+            }
+            SendMessageA(note, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+            SendMessageA(apply, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+            SendMessageA(cancel, WM_SETFONT, (WPARAM)g_hFontUI, TRUE);
+            SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_WALL_TIME));
+            return 0;
+        }
+
+        case WM_COMMAND:
+            switch (LOWORD(wParam)) {
+                case IDC_ANALYSIS_CANCEL:
+                case IDCANCEL:
+                    DestroyWindow(hwnd);
+                    return 0;
+
+                case IDC_ANALYSIS_APPLY: {
+                    char values[5][64];
+                    const int ids[] = {
+                        IDC_ANALYSIS_WALL_TIME, IDC_ANALYSIS_TARGET_CPU,
+                        IDC_ANALYSIS_TARGET_RSS, IDC_ANALYSIS_SELF_CPU,
+                        IDC_ANALYSIS_SELF_RSS
+                    };
+                    for (size_t i = 0; i < 5; ++i) {
+                        GetDlgItemTextA(hwnd, ids[i], values[i], sizeof(values[i]));
+                    }
+
+                    bool wall_custom = false;
+                    double wall_limit = 0.0;
+                    double target_cpu = 0.0, target_rss = 0.0;
+                    double self_cpu = 0.0, self_rss = 0.0;
+                    bool specified = false;
+                    if (!parse_nonnegative_double_field(values[0],
+                                                        GUI_MAX_WALL_TIME_LIMIT_SEC,
+                                                        true, &wall_custom, &wall_limit)) {
+                        MessageBoxA(hwnd,
+                                    "Wall-time threshold must be blank or a finite non-negative number.",
+                                    "Invalid Analysis Setting", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_WALL_TIME));
+                        return 0;
+                    }
+                    if (!parse_nonnegative_double_field(values[1], GUI_MAX_CPU_LIMIT_PCT,
+                                                        false, &specified, &target_cpu)) {
+                        MessageBoxA(hwnd, "Target CPU limit must be a finite number from 0 to 1000000.",
+                                    "Invalid Analysis Setting", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_TARGET_CPU));
+                        return 0;
+                    }
+                    if (!parse_nonnegative_double_field(values[2], GUI_MAX_RSS_LIMIT_MIB,
+                                                        false, &specified, &target_rss)) {
+                        MessageBoxA(hwnd, "Target RSS limit must be a finite number from 0 to 1000000000 MiB.",
+                                    "Invalid Analysis Setting", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_TARGET_RSS));
+                        return 0;
+                    }
+                    if (!parse_nonnegative_double_field(values[3], GUI_MAX_CPU_LIMIT_PCT,
+                                                        false, &specified, &self_cpu)) {
+                        MessageBoxA(hwnd, "CRR self CPU limit must be a finite number from 0 to 1000000.",
+                                    "Invalid Analysis Setting", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_SELF_CPU));
+                        return 0;
+                    }
+                    if (!parse_nonnegative_double_field(values[4], GUI_MAX_RSS_LIMIT_MIB,
+                                                        false, &specified, &self_rss)) {
+                        MessageBoxA(hwnd, "CRR self RSS limit must be a finite number from 0 to 1000000000 MiB.",
+                                    "Invalid Analysis Setting", MB_OK | MB_ICONWARNING);
+                        SetFocus(GetDlgItem(hwnd, IDC_ANALYSIS_SELF_RSS));
+                        return 0;
+                    }
+
+                    g_state.wall_time_threshold_custom = wall_custom;
+                    g_state.wall_time_threshold_sec = wall_limit;
+                    g_state.target_cpu_limit_pct = target_cpu;
+                    g_state.target_rss_limit_mib = target_rss;
+                    g_state.self_cpu_limit_pct = self_cpu;
+                    g_state.self_rss_limit_mib = self_rss;
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+            }
+            break;
+
+        case WM_DESTROY:
+            g_state.hAnalysisSettings = NULL;
+            if (g_state.hwnd && IsWindow(g_state.hwnd)) {
+                EnableWindow(g_state.hwnd, TRUE);
+                SetForegroundWindow(g_state.hwnd);
+            }
+            return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+static void show_analysis_settings(HWND owner) {
+    if (g_state.hAnalysisSettings && IsWindow(g_state.hAnalysisSettings)) {
+        SetForegroundWindow(g_state.hAnalysisSettings);
+        return;
+    }
+
+    HWND settings = CreateWindowExA(WS_EX_DLGMODALFRAME,
+                                    GUI_ANALYSIS_SETTINGS_CLASS,
+                                    "Analysis and Warning Thresholds",
+                                    WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                    CW_USEDEFAULT, CW_USEDEFAULT, 520, 320,
+                                    owner, NULL, GetModuleHandleA(NULL), NULL);
+    if (!settings) {
+        MessageBoxA(owner, "Unable to open the analysis settings window.",
+                    "Settings Error", MB_OK | MB_ICONERROR);
+        return;
+    }
+    g_state.hAnalysisSettings = settings;
+    EnableWindow(owner, FALSE);
+    ShowWindow(settings, SW_SHOW);
+    UpdateWindow(settings);
+    SetForegroundWindow(settings);
+}
+
 /**
  * @brief Main Window Procedure handling all OS and user events.
  */
@@ -875,6 +1358,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_CREATE: {
             g_state.hwnd = hwnd;
             crr_options_init(&g_state.opts);
+            g_state.target_cpu_limit_pct = GUI_DEFAULT_TARGET_CPU_LIMIT_PCT;
+            g_state.target_rss_limit_mib = GUI_DEFAULT_TARGET_RSS_LIMIT_MIB;
+            g_state.self_cpu_limit_pct = GUI_DEFAULT_SELF_CPU_LIMIT_PCT;
+            g_state.self_rss_limit_mib = GUI_DEFAULT_SELF_RSS_LIMIT_MIB;
 
             /* Create clean typography fonts */
             g_hFontUI = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -947,6 +1434,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                                400, 108, 100, 30, hwnd,
                                                (HMENU)IDC_BTN_CHART, NULL, NULL);
             EnableWindow(hChartButton, FALSE);
+            CreateWindowA("BUTTON", "Analysis Settings...",
+                          WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
+                          510, 108, 140, 30, hwnd,
+                          (HMENU)IDC_BTN_ANALYSIS_SETTINGS, NULL, NULL);
 
             /* Export Buttons */
             CreateWindowA("BUTTON", "Export JSON...", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
@@ -1023,6 +1514,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         GUI_EMA_ALPHA * info->cpu_utilization_pct +
                         (1.0 - GUI_EMA_ALPHA) * g_state.live_cpu_ema_pct;
                 }
+                if (!g_state.live_rss_ema_initialized) {
+                    g_state.live_rss_ema_bytes = (double)info->rss;
+                    g_state.live_rss_ema_initialized = true;
+                } else {
+                    g_state.live_rss_ema_bytes =
+                        GUI_EMA_ALPHA * (double)info->rss +
+                        (1.0 - GUI_EMA_ALPHA) * g_state.live_rss_ema_bytes;
+                }
                 g_state.last_target_cpu_pct = info->cpu_utilization_pct;
                 g_state.last_target_rss_bytes = info->rss;
                 g_state.live_sample_initialized = true;
@@ -1036,8 +1535,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 sample.target_cpu_pct = info->cpu_utilization_pct;
                 sample.target_cpu_ema_pct = g_state.live_cpu_ema_pct;
                 sample.target_rss_bytes = info->rss;
+                sample.target_rss_ema_bytes = g_state.live_rss_ema_bytes;
                 sample.crr_cpu_pct = info->self_cpu_utilization_pct;
                 sample.crr_rss_bytes = info->self_current_rss;
+                sample.target_cpu_limit_pct = g_state.target_cpu_limit_pct;
+                sample.target_rss_limit_mib = g_state.target_rss_limit_mib;
+                sample.crr_cpu_limit_pct = g_state.self_cpu_limit_pct;
+                sample.crr_rss_limit_mib = g_state.self_rss_limit_mib;
                 sample.crr_sample_valid = info->self_sample_valid;
                 if (crr_chart_add_live_sample(g_state.hChart, &sample)) {
                     bool first_chart_sample = !g_state.chart_data_available;
@@ -1048,8 +1552,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                 crr_format_bytes(info->rss, rss_buf, sizeof(rss_buf));
                 /* Mark target pressure immediately without changing the execution outcome. */
-                bool high_cpu = info->cpu_utilization_pct > LIVE_TARGET_CPU_LIMIT_PCT;
-                bool high_rss = info->rss > LIVE_TARGET_RSS_LIMIT_BYTES;
+                bool high_cpu = info->cpu_utilization_pct > g_state.target_cpu_limit_pct;
+                bool high_rss = (double)info->rss / GUI_BYTES_PER_MIB > g_state.target_rss_limit_mib;
                 snprintf(stat_buf, sizeof(stat_buf),
                          "Status: Live target | %.2fs | CPU %.1f%%%s | RSS %s%s",
                          info->elapsed, info->cpu_utilization_pct,
@@ -1137,8 +1641,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 : (g_state.opts.repeat_count > 1 && g_state.multi_runs_count > 0
                    ? g_state.multi_runs[g_state.multi_runs_count - 1].max_rss_bytes
                    : g_state.last_metrics.max_rss_bytes);
+            final_sample.target_rss_ema_bytes = g_state.live_rss_ema_initialized
+                ? g_state.live_rss_ema_bytes
+                : (double)final_sample.target_rss_bytes;
             final_sample.crr_cpu_pct = g_state.last_self_cpu_pct;
             final_sample.crr_rss_bytes = g_state.last_self_current_rss;
+            final_sample.target_cpu_limit_pct = g_state.target_cpu_limit_pct;
+            final_sample.target_rss_limit_mib = g_state.target_rss_limit_mib;
+            final_sample.crr_cpu_limit_pct = g_state.self_cpu_limit_pct;
+            final_sample.crr_rss_limit_mib = g_state.self_rss_limit_mib;
             final_sample.crr_sample_valid = g_state.last_self_sample_valid;
             if (g_state.self_elapsed_before_current_sec > 0.0 &&
                 crr_chart_add_live_sample(g_state.hChart, &final_sample)) {
@@ -1152,7 +1663,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_state.multi_runs_count > 1 &&
                 !spawn_failed &&
                 !crr_chart_set_benchmark(g_state.hChart, g_state.multi_runs,
-                                         g_state.multi_runs_count)) {
+                                         g_state.multi_runs_count,
+                                         g_state.last_run_wall_time_threshold_sec,
+                                         g_state.last_run_wall_time_threshold_custom)) {
                 MessageBoxA(hwnd, "Unable to prepare completed-run chart data.",
                             "Chart Error", MB_OK | MB_ICONERROR);
             }
@@ -1207,6 +1720,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_state.chart_expanded = false;
                     g_state.live_sample_initialized = false;
                     g_state.live_cpu_ema_initialized = false;
+                    g_state.live_rss_ema_initialized = false;
                     EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), FALSE);
                     layout_result_panes(hwnd);
                     break;
@@ -1216,6 +1730,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_state.chart_expanded = !g_state.chart_expanded;
                     layout_result_panes(hwnd);
                     InvalidateRect(g_state.hChart, NULL, TRUE);
+                    break;
+
+                case IDC_BTN_ANALYSIS_SETTINGS:
+                    if (!g_state.is_running) show_analysis_settings(hwnd);
                     break;
 
                 case IDC_BTN_CANCEL:
@@ -1266,11 +1784,18 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     g_state.opts.repeat_count = repeat_cnt;
                     g_state.opts.track_children = (IsDlgButtonChecked(hwnd, IDC_CHK_TRACK_CHILDREN) == BST_CHECKED);
                     g_state.opts.capture_output = (IsDlgButtonChecked(hwnd, IDC_CHK_CAPTURE_OUTPUT) == BST_CHECKED);
+                    g_state.last_run_wall_time_threshold_custom = g_state.wall_time_threshold_custom;
+                    g_state.last_run_wall_time_threshold_sec = g_state.wall_time_threshold_sec;
+                    g_state.last_run_target_cpu_limit_pct = g_state.target_cpu_limit_pct;
+                    g_state.last_run_target_rss_limit_mib = g_state.target_rss_limit_mib;
+                    g_state.last_run_self_cpu_limit_pct = g_state.self_cpu_limit_pct;
+                    g_state.last_run_self_rss_limit_mib = g_state.self_rss_limit_mib;
 
                     g_state.cancel_requested = false;
                     g_state.is_running = true;
                     g_state.self_elapsed_before_current_sec = 0.0;
                     g_state.live_cpu_ema_initialized = false;
+                    g_state.live_rss_ema_initialized = false;
                     g_state.live_sample_initialized = false;
                     g_state.self_sample_tick = 0;
                     g_state.self_sample_cpu_pct = 0.0;
@@ -1314,51 +1839,115 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                 case IDC_BTN_EXPORT_JSON: {
                     if (g_state.is_running) break;
-                    char json_buf[16384] = {0};
                     if (g_state.last_human_report[0] == '\0') {
                         MessageBoxA(hwnd, "Run a command before exporting its report.", "Export Notice",
                                     MB_OK | MB_ICONINFORMATION);
+                        break;
+                    }
+                    size_t run_count = g_state.opts.repeat_count > 1
+                        ? g_state.last_summary.runs_count : 1;
+                    size_t capacity = gui_export_capacity(run_count);
+                    char *json_buf = capacity ? (char*)calloc(capacity, 1) : NULL;
+                    if (!json_buf) {
+                        MessageBoxA(hwnd, "Unable to allocate the JSON export buffer.",
+                                    "Export Error", MB_OK | MB_ICONERROR);
                         break;
                     }
                     int format_result;
                     if (g_state.opts.repeat_count <= 1) {
                         format_result = crr_format_json(&g_state.last_metrics, &g_state.opts,
-                                                        json_buf, sizeof(json_buf));
+                                                        json_buf, capacity);
                     } else {
                         format_result = crr_format_stats_json(&g_state.last_summary, g_state.multi_runs,
-                                                              &g_state.opts, json_buf, sizeof(json_buf));
+                                                              &g_state.opts, json_buf, capacity);
                     }
                     if (format_result != 0) {
                         MessageBoxA(hwnd, "Failed to format the JSON report.", "Export Error",
                                     MB_OK | MB_ICONERROR);
+                        free(json_buf);
+                        break;
+                    }
+                    gui_analysis_t analysis = {0};
+                    const gui_analysis_t *analysis_ptr = NULL;
+                    if (g_state.opts.repeat_count > 1 && g_state.last_summary.runs_count > 1) {
+                        if (!build_gui_analysis(g_state.multi_runs, g_state.last_summary.runs_count,
+                                                g_state.last_run_wall_time_threshold_custom,
+                                                g_state.last_run_wall_time_threshold_sec,
+                                                &analysis)) {
+                            MessageBoxA(hwnd, "Unable to calculate benchmark analysis for JSON export.",
+                                        "Export Error", MB_OK | MB_ICONERROR);
+                            free(json_buf);
+                            break;
+                        }
+                        analysis_ptr = &analysis;
+                    }
+                    if (append_gui_json_metadata(json_buf, capacity, analysis_ptr) != 0) {
+                        MessageBoxA(hwnd, "The JSON export exceeded its output buffer.",
+                                    "Export Error", MB_OK | MB_ICONERROR);
+                        free_gui_analysis(&analysis);
+                        free(json_buf);
                         break;
                     }
                     prompt_save_file(hwnd, "JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0", "json", json_buf);
+                    free_gui_analysis(&analysis);
+                    free(json_buf);
                     break;
                 }
 
                 case IDC_BTN_EXPORT_CSV: {
                     if (g_state.is_running) break;
-                    char csv_buf[16384] = {0};
                     if (g_state.last_human_report[0] == '\0') {
                         MessageBoxA(hwnd, "Run a command before exporting its report.", "Export Notice",
                                     MB_OK | MB_ICONINFORMATION);
                         break;
                     }
+                    size_t run_count = g_state.opts.repeat_count > 1
+                        ? g_state.last_summary.runs_count : 1;
+                    size_t capacity = gui_export_capacity(run_count);
+                    char *csv_buf = capacity ? (char*)calloc(capacity, 1) : NULL;
+                    if (!csv_buf) {
+                        MessageBoxA(hwnd, "Unable to allocate the CSV export buffer.",
+                                    "Export Error", MB_OK | MB_ICONERROR);
+                        break;
+                    }
                     int format_result;
                     if (g_state.opts.repeat_count <= 1) {
                         format_result = crr_format_csv(&g_state.last_metrics, &g_state.opts,
-                                                       csv_buf, sizeof(csv_buf), true);
+                                                       csv_buf, capacity, true);
                     } else {
                         format_result = crr_format_stats_csv(&g_state.last_summary, g_state.multi_runs,
-                                                             &g_state.opts, csv_buf, sizeof(csv_buf));
+                                                             &g_state.opts, csv_buf, capacity);
                     }
                     if (format_result != 0) {
                         MessageBoxA(hwnd, "Failed to format the CSV report.", "Export Error",
                                     MB_OK | MB_ICONERROR);
+                        free(csv_buf);
+                        break;
+                    }
+                    gui_analysis_t analysis = {0};
+                    const gui_analysis_t *analysis_ptr = NULL;
+                    if (g_state.opts.repeat_count > 1 && g_state.last_summary.runs_count > 1) {
+                        if (!build_gui_analysis(g_state.multi_runs, g_state.last_summary.runs_count,
+                                                g_state.last_run_wall_time_threshold_custom,
+                                                g_state.last_run_wall_time_threshold_sec,
+                                                &analysis)) {
+                            MessageBoxA(hwnd, "Unable to calculate benchmark analysis for CSV export.",
+                                        "Export Error", MB_OK | MB_ICONERROR);
+                            free(csv_buf);
+                            break;
+                        }
+                        analysis_ptr = &analysis;
+                    }
+                    if (append_gui_csv_metadata(csv_buf, capacity, analysis_ptr) != 0) {
+                        MessageBoxA(hwnd, "The CSV export exceeded its output buffer.",
+                                    "Export Error", MB_OK | MB_ICONERROR);
+                        free_gui_analysis(&analysis);
+                        free(csv_buf);
                         break;
                     }
                     prompt_save_file(hwnd, "CSV Files (*.csv)\0*.csv\0All Files (*.*)\0*.*\0", "csv", csv_buf);
+                    free_gui_analysis(&analysis);
+                    free(csv_buf);
                     break;
                 }
 
@@ -1447,6 +2036,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     if (!crr_chart_register_class(hInstance)) {
         MessageBoxA(NULL, "Failed to register the performance chart control.",
+                    "Error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
+    WNDCLASSEXA settings_wc;
+    memset(&settings_wc, 0, sizeof(settings_wc));
+    settings_wc.cbSize = sizeof(settings_wc);
+    settings_wc.lpfnWndProc = analysis_settings_proc;
+    settings_wc.hInstance = hInstance;
+    settings_wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    settings_wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    settings_wc.lpszClassName = GUI_ANALYSIS_SETTINGS_CLASS;
+    if (!RegisterClassExA(&settings_wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        MessageBoxA(NULL, "Failed to register the analysis settings window.",
                     "Error", MB_OK | MB_ICONERROR);
         return 1;
     }

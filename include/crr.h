@@ -66,7 +66,7 @@ typedef struct {
     int          term_signal;          /**< Signal number that terminated process (POSIX only) */
 
     /* Time Metrics */
-    double       wall_time_sec;        /**< Elapsed real/wall-clock time in seconds (sub-microsecond) */
+    double       wall_time_sec;        /**< Elapsed real/wall-clock time in seconds */
     double       user_cpu_time_sec;    /**< CPU time spent executing in unprivileged user mode */
     double       kernel_cpu_time_sec;  /**< CPU time spent executing inside OS kernel system calls */
     double       total_cpu_time_sec;   /**< Sum of user CPU time and kernel CPU time */
@@ -75,7 +75,7 @@ typedef struct {
     /* Memory Metrics */
     uint64_t     max_rss_bytes;        /**< Peak Resident Set Size (Peak Working Set on Windows) in bytes */
     uint64_t     peak_pagefile_bytes;  /**< Peak commit charge / pagefile allocation in bytes */
-    uint64_t     page_faults;          /**< Total page faults incurred during execution (soft + hard) */
+    uint64_t     page_faults;          /**< Total OS-reported page faults; no soft/hard split */
 
     /* I/O Metrics */
     uint64_t     io_read_bytes;        /**< Total bytes read from disk/network/devices */

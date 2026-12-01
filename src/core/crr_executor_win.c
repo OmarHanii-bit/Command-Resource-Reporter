@@ -17,9 +17,9 @@
  *    - Queries JOBOBJECT_BASIC_ACCOUNTING_INFORMATION for total multi-process CPU time.
  *    - Queries JOBOBJECT_EXTENDED_LIMIT_INFORMATION for peak memory across the entire tree.
  *
- * 3. High-Precision Timing:
- *    - Uses QueryPerformanceFrequency and QueryPerformanceCounter (QPC) for hardware-backed
- *      sub-microsecond wall-clock elapsed time measurement.
+ * 3. High-Resolution Timing:
+ *    - Uses QueryPerformanceFrequency and QueryPerformanceCounter (QPC) to measure elapsed
+ *      wall-clock time; effective accuracy depends on the platform and runtime conditions.
  *
  * 4. Memory Profiling via PSAPI:
  *    - Queries GetProcessMemoryInfo for PeakWorkingSetSize (Peak RSS) and PageFaultCount.
@@ -468,7 +468,19 @@ int crr_execute_with_callbacks(const crr_options_t *opts,
     }
 
     /* Step 6: Resume main thread to begin active execution */
-    ResumeThread(pi.hThread);
+    if (ResumeThread(pi.hThread) == (DWORD)-1) {
+        if (hJob) TerminateJobObject(hJob, 1);
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 500);
+        CloseHandle(pi.hThread);
+        if (hStdOutRead) CloseHandle(hStdOutRead);
+        if (hStdErrRead) CloseHandle(hStdErrRead);
+        if (hJob) CloseHandle(hJob);
+        CloseHandle(pi.hProcess);
+        if (capture == &discard) crr_free_output(&discard);
+        metrics->status_code = CRR_ERR_SPAWN_FAILED;
+        return CRR_ERR_SPAWN_FAILED;
+    }
     CloseHandle(pi.hThread); /* Thread handle no longer needed */
 
     bool cancelled = false;

@@ -3,7 +3,7 @@
  * @brief Comprehensive automated unit and integration test runner for CRR.
  * @responsibility Habiba Mohamed Omar (692400714) - QA, Verification & Documentation.
  *
- * This test suite executes 96 assertions across 17 test suites:
+ * This test suite executes 98 assertions across 17 test suites:
  * 1. Unit Tests:
  *    - Options initialization defaults.
  *    - Byte formatting thresholds (B, KiB, MiB, GiB).
@@ -15,7 +15,7 @@
  *
  * 2. Integration and Systems Tests:
  *    - Exit code propagation (testing status 0 and non-zero code 42).
- *    - Wall-clock measurement accuracy (sleep workloads).
+ *    - Wall-clock elapsed-time behavior (sleep workloads).
  *    - User CPU and utilization calculation (cpu_burn workload).
  *    - Peak Resident Set Size (Peak Working Set) and page fault detection (mem_burn).
  *    - Timeout enforcement and process tree termination (sleep_delay with threshold).
@@ -146,6 +146,11 @@ static void test_analysis_algorithms(void) {
                 fabs(ema[1] - 1.5) < 0.000001 &&
                 fabs(ema[2] - 2.25) < 0.000001,
                 "EMA follows the recursive smoothing formula");
+    const double step_series[] = {1.0, 1.0, 9.0, 1.0};
+    double step_ema[4];
+    TEST_ASSERT(crr_compute_ema(step_series, 4, 0.5, step_ema) == 0 &&
+                step_ema[2] == 5.0 && step_ema[3] == 3.0,
+                "EMA follows both sharp increases and decreases");
     TEST_ASSERT(crr_compute_ema(observations, 3, 1.0, ema) == 0 &&
                 ema[2] == observations[2],
                 "EMA alpha 1 returns the original observations");
@@ -166,6 +171,16 @@ static void test_analysis_algorithms(void) {
     TEST_ASSERT(z_scores[5] > 2.0 && outliers[5],
                 "Z-score flags the high-value anomaly");
     TEST_ASSERT(!outliers[0], "Z-score leaves an ordinary observation unflagged");
+    const double small_series[] = {1.0, 1.0, 1.0, 1.0, 10.0};
+    double small_scores[5];
+    bool small_outliers[5];
+    TEST_ASSERT(crr_detect_zscore_outliers(small_series, 5, 2.0,
+                                           small_scores, small_outliers) == 0 &&
+                isfinite(small_scores[0]) && isfinite(small_scores[1]) &&
+                isfinite(small_scores[2]) && isfinite(small_scores[3]) &&
+                isfinite(small_scores[4]) &&
+                !small_outliers[4],
+                "Z-score remains finite and shows limited power with five samples");
     const double constant_series[] = {4.0, 4.0, 4.0};
     double constant_scores[3];
     bool constant_outliers[3];

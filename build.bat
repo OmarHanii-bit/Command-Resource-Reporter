@@ -43,12 +43,19 @@ if %ERRORLEVEL% NEQ 0 ( echo Failed to build GUI executable & exit /b 1 )
 
 echo [6/8] Building Test Workloads...
 gcc %CFLAGS% tests/test_workloads/cpu_burn.c -o bin/cpu_burn.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build cpu_burn.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/mem_burn.c -o bin/mem_burn.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build mem_burn.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/sleep_delay.c -o bin/sleep_delay.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build sleep_delay.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/child_spawner.c -o bin/child_spawner.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build child_spawner.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/fail_crash.c -o bin/fail_crash.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build fail_crash.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/output_flood.c -o bin/output_flood.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build output_flood.exe & exit /b 1 )
 gcc %CFLAGS% tests/test_workloads/orphan_spawner.c -o bin/orphan_spawner.exe
+if %ERRORLEVEL% NEQ 0 ( echo Failed to build orphan_spawner.exe & exit /b 1 )
 
 echo [7/8] Building Comprehensive Test Runner (bin/test_runner.exe)...
 gcc %CFLAGS% tests/test_runner.c build/libcrr.a -lpsapi -o bin/test_runner.exe

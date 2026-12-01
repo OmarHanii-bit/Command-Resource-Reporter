@@ -20,13 +20,13 @@
 #define WM_CRR_CHART_SET_RUNS     (WM_APP + 73)
 #define CHART_EMA_ALPHA           0.30
 #define CHART_ZSCORE_CUTOFF       2.0
-#define CHART_SELF_CPU_LIMIT_PCT  5.0
-#define CHART_SELF_RSS_LIMIT_MIB  128.0
 #define BYTES_PER_MIB             1048576.0
 
 typedef struct {
     const crr_metrics_t *runs;
     size_t count;
+    double wall_time_threshold_sec;
+    bool custom_threshold;
 } chart_runs_request_t;
 
 typedef struct {
@@ -42,7 +42,8 @@ typedef struct {
     double *rss_mib;
     bool *outliers;
     bool *threshold_hits;
-    double mean_threshold;
+    double wall_time_threshold;
+    bool custom_threshold;
     crr_chart_live_sample_t last_live;
     DWORD last_redraw_ms;
 } chart_state_t;
@@ -64,13 +65,16 @@ static void free_benchmark_data(chart_state_t *state) {
     state->outliers = NULL;
     state->threshold_hits = NULL;
     state->run_count = 0;
-    state->mean_threshold = 0.0;
+    state->wall_time_threshold = 0.0;
+    state->custom_threshold = false;
     state->benchmark_mode = false;
 }
 
 static bool prepare_benchmark_data(chart_state_t *state,
                                    const crr_metrics_t *runs,
-                                   size_t count) {
+                                   size_t count,
+                                   double wall_time_threshold_sec,
+                                   bool custom_threshold) {
     if (!state || !runs || count < 2 ||
         count > SIZE_MAX / sizeof(crr_metrics_t) ||
         count > SIZE_MAX / sizeof(double)) {
@@ -104,10 +108,13 @@ static bool prepare_benchmark_data(chart_state_t *state,
 
     crr_stats_summary_t summary;
     crr_compute_stats(runs, count, &summary);
-    if (crr_compute_ema(wall_times, count, CHART_EMA_ALPHA, ema) != 0 ||
+    double threshold = custom_threshold
+        ? wall_time_threshold_sec : summary.wall_time.mean;
+    if (!isfinite(threshold) ||
+        crr_compute_ema(wall_times, count, CHART_EMA_ALPHA, ema) != 0 ||
         crr_detect_zscore_outliers(wall_times, count, CHART_ZSCORE_CUTOFF,
                                    z_scores, outliers) != 0 ||
-        crr_detect_threshold(wall_times, count, summary.wall_time.mean,
+        crr_detect_threshold(wall_times, count, threshold,
                              threshold_hits) != 0) {
         free(wall_times);
         free(ema);
@@ -128,7 +135,8 @@ static bool prepare_benchmark_data(chart_state_t *state,
     state->rss_mib = rss_mib;
     state->outliers = outliers;
     state->threshold_hits = threshold_hits;
-    state->mean_threshold = summary.wall_time.mean;
+    state->wall_time_threshold = threshold;
+    state->custom_threshold = custom_threshold;
     state->benchmark_mode = true;
     return true;
 }
@@ -387,15 +395,17 @@ static void draw_self_dashboard(HDC dc, RECT client,
     }
 
     int width = (client.right - 35) / 2;
-    double cpu_scale = sample->crr_cpu_pct > 10.0
-        ? sample->crr_cpu_pct * 1.15 : 10.0;
+    double cpu_scale = sample->crr_cpu_pct > sample->crr_cpu_limit_pct
+        ? sample->crr_cpu_pct * 1.15 : sample->crr_cpu_limit_pct;
+    if (cpu_scale < 10.0) cpu_scale = 10.0;
     double rss_mib = (double)sample->crr_rss_bytes / BYTES_PER_MIB;
-    double rss_scale = rss_mib > CHART_SELF_RSS_LIMIT_MIB
-        ? rss_mib * 1.15 : CHART_SELF_RSS_LIMIT_MIB;
+    double rss_scale = rss_mib > sample->crr_rss_limit_mib
+        ? rss_mib * 1.15 : sample->crr_rss_limit_mib;
+    if (rss_scale < 1.0) rss_scale = 1.0;
     draw_gauge(dc, 10, top + 24, width, "CPU", sample->crr_cpu_pct,
-               CHART_SELF_CPU_LIMIT_PCT, cpu_scale, "%");
+               sample->crr_cpu_limit_pct, cpu_scale, "%");
     draw_gauge(dc, 20 + width, top + 24, width, "RSS", rss_mib,
-               CHART_SELF_RSS_LIMIT_MIB, rss_scale, "MiB");
+               sample->crr_rss_limit_mib, rss_scale, "MiB");
 }
 
 static void draw_chart(HWND hwnd, chart_state_t *state) {
@@ -419,7 +429,7 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
     if (state->benchmark_mode && state->run_count > 1) {
         char heading[128];
         snprintf(heading, sizeof(heading),
-                 "Benchmark n=%zu: red=Z outlier, purple=mean hit",
+                 "Benchmark n=%zu: red=Z outlier, purple=threshold hit",
                  state->run_count);
         draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
 
@@ -427,10 +437,14 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
         int plot_bottom = client.bottom - 78;
         int panel_height = (plot_bottom - plot_top) / 3;
         RECT panel = { 5, plot_top, client.right - 5, plot_top + panel_height };
-        draw_plot(dc, panel, "Wall time (s): measured, EMA, mean limit", "s",
+        draw_plot(dc, panel,
+                  state->custom_threshold
+                      ? "Wall time (s): measured, EMA, custom limit"
+                      : "Wall time (s): measured, EMA, batch-mean limit",
+                  "s",
                   state->wall_times, state->ema, state->z_scores, state->outliers,
                   state->threshold_hits, state->run_count,
-                  state->mean_threshold, true, RGB(37, 99, 235));
+                  state->wall_time_threshold, true, RGB(37, 99, 235));
         panel.top += panel_height;
         panel.bottom += panel_height;
 
@@ -445,12 +459,13 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
         draw_self_dashboard(dc, client, &state->last_live);
     } else {
         char heading[128];
-        snprintf(heading, sizeof(heading), "Live target: CPU raw/EMA + RSS");
+        snprintf(heading, sizeof(heading), "Live target: CPU and RSS raw/EMA");
         draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
 
         double cpu[CRR_CHART_LIVE_CAPACITY];
         double ema[CRR_CHART_LIVE_CAPACITY];
         double rss[CRR_CHART_LIVE_CAPACITY];
+        double rss_ema[CRR_CHART_LIVE_CAPACITY];
         size_t count = state->live_count;
         size_t first = state->live_count == CRR_CHART_LIVE_CAPACITY
             ? state->live_next : 0;
@@ -459,19 +474,20 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
             cpu[i] = state->live[index].target_cpu_pct;
             ema[i] = state->live[index].target_cpu_ema_pct;
             rss[i] = (double)state->live[index].target_rss_bytes / BYTES_PER_MIB;
+            rss_ema[i] = state->live[index].target_rss_ema_bytes / BYTES_PER_MIB;
         }
 
         int plot_top = 25;
         int plot_bottom = client.bottom - 78;
         int panel_height = (plot_bottom - plot_top) / 2;
         RECT panel = { 5, plot_top, client.right - 5, plot_top + panel_height };
-        draw_plot(dc, panel, "Target CPU (%) - raw and EMA", "%",
+        draw_plot(dc, panel, "Target CPU (%): raw (blue), EMA (orange)", "%",
                   cpu, ema, NULL, NULL, NULL, count, 0.0, false,
                   RGB(37, 99, 235));
         panel.top += panel_height;
         panel.bottom += panel_height;
-        draw_plot(dc, panel, "Target current RSS (MiB)", "MiB",
-                  rss, NULL, NULL, NULL, NULL, count, 0.0, false,
+        draw_plot(dc, panel, "Target current RSS (MiB): raw (green), EMA (orange)", "MiB",
+                  rss, rss_ema, NULL, NULL, NULL, count, 0.0, false,
                   RGB(22, 163, 74));
         draw_self_dashboard(dc, client, &state->last_live);
     }
@@ -517,7 +533,9 @@ static LRESULT CALLBACK chart_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARA
             {
                 const chart_runs_request_t *request =
                     (const chart_runs_request_t*)lParam;
-                bool result = prepare_benchmark_data(state, request->runs, request->count);
+                bool result = prepare_benchmark_data(state, request->runs, request->count,
+                                                     request->wall_time_threshold_sec,
+                                                     request->custom_threshold);
                 if (result) InvalidateRect(hwnd, NULL, TRUE);
                 return result ? TRUE : FALSE;
             }
@@ -569,8 +587,11 @@ bool crr_chart_add_live_sample(HWND chart, const crr_chart_live_sample_t *sample
     return true;
 }
 
-bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count) {
+bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count,
+                             double wall_time_threshold_sec, bool custom_threshold) {
     if (!chart || !IsWindow(chart) || !runs || count < 2) return false;
-    chart_runs_request_t request = { runs, count };
+    chart_runs_request_t request = {
+        runs, count, wall_time_threshold_sec, custom_threshold
+    };
     return SendMessageA(chart, WM_CRR_CHART_SET_RUNS, 0, (LPARAM)&request) != FALSE;
 }

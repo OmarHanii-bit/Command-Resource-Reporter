@@ -14,7 +14,7 @@
       02_gui_results.png    - single-run graph, report, and metrics
       03_gui_benchmark.png  - 3-run graph, report, and mean/std-dev rows
       04_gui_launch_failure.png - nonexistent command reported as FAILED
-      05_gui_live_chart.png - live CPU/EMA, RSS, self gauges, and report
+      05_gui_live_chart.png - live raw/EMA CPU and RSS, self gauges, and report
       06_gui_benchmark_chart.png - expanded time, CPU, RSS, EMA and alert plots
 
     Execution guide: see EXECUTION_GUIDE.md, "Generate GUI screenshots", for

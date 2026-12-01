@@ -294,6 +294,33 @@ The regular report remains separate: human output still shows its usual aggregat
 
 All three diagnostics go to **stderr**, keeping human/JSON/CSV reports and `-o` files unchanged. The live GUI status is transient; the final formatted report continues to show its existing end-of-run metrics.
 
+### Quick demo from Windows Command Prompt
+
+Open Command Prompt and run these setup commands from the project folder (skip `build.bat` if the `bin` executables are already built):
+
+```cmd
+cd /d "C:\Command Resource Reporter"
+build.bat
+```
+
+1. **Live Performance Dashboard (GUI):** Launch the GUI:
+   ```cmd
+   .\bin\crr_gui.exe
+   ```
+   Set **Working directory** to `C:\Command Resource Reporter\bin`, enter `cpu_burn.exe 3000`, and click **Run Benchmark / Report**. Watch the status line while it runs for live CPU and current RSS; high usage is marked `HIGH` (default: above 80% CPU or 512 MiB RSS).
+
+2. **Benchmark Lab (completed-run comparison):** Run three CPU-burn samples:
+   ```cmd
+   .\bin\crr.exe -q -n 3 --analyze --wall-time-threshold 0.5 --cpu-threshold 50 --memory-threshold 1 -- .\bin\cpu_burn.exe 600
+   ```
+   This prints EMA, Z-score, and threshold analysis, live threshold alerts, and per-run CPU/RSS limit results. The 0.5-second, 50% CPU, and 1 MiB RSS limits are intentionally low so the demo flags are easy to see.
+
+3. **CRR Self-Performance Dashboard:** Run a one-second sleep workload:
+   ```cmd
+   .\bin\crr.exe -q --self-memory-threshold 1 -- .\bin\sleep_delay.exe 1000
+   ```
+   At the end, look for `CRR self-performance`, which reports CRR's own CPU and peak RSS. The 1 MiB limit is intentionally low to make the CRR RSS warning visible.
+
 **Implementation locations (current source lines):** EMA is `crr_compute_ema()` in `src/core/crr_stats.c:140`; Z-score detection is `crr_detect_zscore_outliers()` at `:156`; absolute threshold detection is `crr_detect_threshold()` at `:194`. CLI algorithm orchestration/output is `print_benchmark_analysis()` in `src/cli/main.c:50`; completed-run checks are in `print_benchmark_resource_limits()` at `:100`; live CLI alerts are emitted by `cli_live_alert_cb()` at `:140` and wired by `execute_with_cli_monitoring()` at `:162`; CRR self metrics and warnings are in `print_self_performance_dashboard()` at `:234`. Live Windows CPU sampling is in `src/core/crr_executor_win.c:535-540`; GUI alert limits are `src/gui/gui_main.c:75-76` and status rendering is at `:821-829`.
 
 **Observed performance:** On Windows 11 x64 with GCC 15.2.0 (`-O2`) and a 12th Gen Intel Core i5-12450HX, a local microbenchmark processed the same 1,000,000-value series 20 times. Average API times per pass were **2.082 ms** for threshold detection, **3.841 ms** for EMA, and **10.463 ms** for Z-score. These timings depend on hardware/compiler; asymptotically, all three are `O(n)`. Z-score takes longer because it calculates sample mean/variance and then scores the series, while threshold detection does comparisons only.

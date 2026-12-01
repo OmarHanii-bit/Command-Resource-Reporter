@@ -280,6 +280,33 @@ The three algorithms currently process only repeated-run **wall time** in the CL
 
 The GUI's live values are transient and are not appended to output files. The Benchmark Lab and self-performance messages are kept on stderr, so redirected JSON and CSV remain valid and the normal formatted report is unchanged. For example, `-f json -o run.json --cpu-threshold 80 --memory-threshold 512 -- command` writes the existing JSON report to `run.json`, emits live threshold alerts during execution as applicable, then prints per-run budget results and the CRR self-performance status to stderr. A resource warning is informational; it does not convert an otherwise successful command into a failed exit status.
 
+### Quick Demo: Viewing the Three Performance Features
+
+Open **Command Prompt** and run these commands from the project folder. Run `build.bat` if the executables in `bin` have not been built yet:
+
+```cmd
+cd /d "C:\Command Resource Reporter"
+build.bat
+```
+
+1. **Live Performance Dashboard (GUI):** Launch the graphical interface:
+   ```cmd
+   .\bin\crr_gui.exe
+   ```
+   In the GUI, set **Working directory** to `C:\Command Resource Reporter\bin`, enter `cpu_burn.exe 3000`, and click **Run Benchmark / Report**. The status line updates during execution with live CPU and current RSS; high usage is marked `HIGH` (default: above 80% CPU or 512 MiB root RSS).
+
+2. **Benchmark Lab (completed-run comparison):** Run three CPU-burn samples:
+   ```cmd
+   .\bin\crr.exe -q -n 3 --analyze --wall-time-threshold 0.5 --cpu-threshold 50 --memory-threshold 1 -- .\bin\cpu_burn.exe 600
+   ```
+   The output includes EMA, Z-score, and threshold analysis, live limit-crossing alerts, and per-run CPU/peak-RSS comparisons. The 0.5-second, 50% CPU, and 1 MiB RSS limits are intentionally low to make the demonstration flags easy to see; they are not recommended production limits.
+
+3. **CRR Self-Performance Dashboard:** Measure the reporter while it supervises a one-second sleep:
+   ```cmd
+   .\bin\crr.exe -q --self-memory-threshold 1 -- .\bin\sleep_delay.exe 1000
+   ```
+   After the normal target report, find the `CRR self-performance` line for CRR's own CPU and peak RSS. The 1 MiB memory limit is intentionally low to make the CRR RSS warning visible.
+
 **Code locations (current source lines):** EMA, Z-score and threshold implementations are `crr_compute_ema()` (`src/core/crr_stats.c:140`), `crr_detect_zscore_outliers()` (`:156`), and `crr_detect_threshold()` (`:194`). `src/cli/main.c:50` orchestrates the three algorithms; `:100` emits completed-run checks; `cli_live_alert_cb()` at `:140` emits live CLI alerts and `execute_with_cli_monitoring()` at `:162` wires them; `:234` measures and reports CRR self-performance. The Windows executor computes live CPU utilization in `src/core/crr_executor_win.c:535-540`; `src/gui/gui_main.c:75-76` defines GUI alert limits and `:821-829` formats live status.
 
 ---

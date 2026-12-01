@@ -1,6 +1,7 @@
 /**
  * @file orphan_spawner.c
  * @brief Starts a descendant that outlives the root process while holding stdout.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads.
  *
  * Regression workload: the root exits immediately, but the detached child keeps
  * the inherited pipe write end open for several seconds. A supervisor that

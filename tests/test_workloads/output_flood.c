@@ -1,6 +1,7 @@
 /**
  * @file output_flood.c
  * @brief High-volume output workload for pipe-drain and deadlock verification.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads.
  *
  * Systems Testing Purpose:
  * Writes a configurable number of bytes to stdout and a short message to stderr.

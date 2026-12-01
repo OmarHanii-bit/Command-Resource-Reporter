@@ -1,6 +1,7 @@
 /**
  * @file crr_version.h
  * @brief Application version, product branding, and metadata definitions.
+ * @responsibility Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
  *
  * This header defines semantic versioning constants and project metadata
  * used across both the Command Line Interface (CLI) and Graphical User Interface (GUI).

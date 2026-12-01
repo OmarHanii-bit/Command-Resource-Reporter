@@ -1,6 +1,9 @@
 /**
  * @file crr_executor_win.c
  * @brief Windows-native process execution supervisor and kernel metrics collector.
+ * @responsibility Eslam Mohamed Abdelmoniem (692400314) - Kernel & Process Lead.
+ * @responsibility Ahmed Mohamed Ahmed (692400377) - Job Objects & Tree Accounting.
+ * @responsibility Mariam Wagih (692400619) - Memory & PSAPI Specialist.
  *
  * This module implements the process monitoring engine for Microsoft Windows:
  * 1. Process Lifecycle Management:

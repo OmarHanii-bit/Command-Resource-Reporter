@@ -1,6 +1,7 @@
 /**
  * @file resource.rc
  * @brief Windows Resource Compiler definition script.
+ * @responsibility MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
  *
  * This script embeds application resources into the compiled binary:
  * 1. Application Manifest (app.manifest):

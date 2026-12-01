@@ -1,6 +1,7 @@
 /**
  * @file cpu_burn.c
  * @brief Controlled CPU-intensive test workload.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads.
  *
  * Systems Testing Purpose:
  * Generates an active, high-intensity arithmetic computational loop for a designated

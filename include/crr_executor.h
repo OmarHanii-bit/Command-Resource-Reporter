@@ -1,6 +1,7 @@
 /**
  * @file crr_executor.h
  * @brief Process execution supervisor engine interface.
+ * @responsibility Eslam Mohamed Abdelmoniem (692400314) - Kernel & Process Lead.
  *
  * This header defines the public interface for executing target commands,
  * managing the process lifecycle, attaching operating-system monitoring facilities,

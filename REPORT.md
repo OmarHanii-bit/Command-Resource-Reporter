@@ -22,17 +22,17 @@ Per course specifications, the project team consists of 9 members with divided r
 | **Eslam Mohamed Abdelmoniem** | `692400314` | **Kernel & Process Lead** | `src/core/crr_executor_win.c`, `include/crr_executor.h` | Windows process lifecycle management, `CreateProcessA` in `CREATE_SUSPENDED` state, process handles, thread resumption, error code translation. | 11.5% |
 | **Ahmed Mohamed Ahmed** | `692400377` | **Job Objects & Tree Accounting** | `src/core/crr_executor_win.c`, `tests/test_workloads/child_spawner.c` | Windows Job Objects integration (`CreateJobObjectA`, `AssignProcessToJobObject`), recursive process tree accounting, multi-process memory limit queries (`JOBOBJECT_EXTENDED_LIMIT_INFORMATION`). | 11.0% |
 | **Mariam Wagih** | `692400619` | **Memory & PSAPI Specialist** | `src/core/crr_executor_win.c`, `tests/test_workloads/mem_burn.c` | Process Status API (PSAPI) integration (`GetProcessMemoryInfo`), Peak Working Set (Max RSS) extraction, page fault counters, commit charge tracking, memory allocation workload design. | 11.0% |
-| **Mariam Yasser Abobakr** | `692400268` | **Timer & Benchmark Statistics** | `src/core/crr_stats.c`, `include/crr_stats.h`, `tests/test_workloads/sleep_delay.c` | Hardware performance counter (`QueryPerformanceCounter`) integration, sub-microsecond wall-clock timing, two-pass numerical algorithms for sample mean ($\mu$), min, max, and Bessel-corrected standard deviation ($\sigma$). | 11.0% |
+| **Mariam Yasser Abobakr** | `692400268` | **Timer & Benchmark Statistics** | `src/core/crr_stats.c`, `include/crr_stats.h`, `tests/test_workloads/sleep_delay.c` | Hardware performance counter (`QueryPerformanceCounter`) integration, sub-microsecond wall-clock timing, two-pass numerical algorithms for sample mean ($\mu$), min, max, and Bessel-corrected standard deviation ($\sigma$), plus EMA, Z-score and threshold analysis for repeated measurements. | 11.0% |
 | **Haneen Gamal** | `692400593` | **I/O & Data Formatters** | `src/core/crr_formatter.c`, `include/crr_formatter.h` | Non-blocking anonymous pipe redirection (`PeekNamedPipe`), deadlock-free I/O drainage, unit scale converters (B, KiB, MiB, GiB, ms, s), RFC 8259 JSON and RFC 4180 CSV report serializers. | 11.0% |
 | **MennaAllah Gamal Ali** | `692400739` | **GUI Front-End Engineer** | `src/gui/gui_main.c`, `src/gui/resource.rc`, `src/gui/app.manifest` | 100% C Win32 graphical user interface, non-blocking background worker thread (`CreateThread`), message queues (`WM_CRR_PROGRESS`, `WM_CRR_FINISHED`), Common Controls v6 integration, 12-row ListView, clipboard export. | 11.5% |
 | **Basmala Darwish** | `692400400` | **Test Harness & Workloads** | `tests/test_workloads/cpu_burn.c`, `fail_crash.c`, `run_tests.bat` | Design and implementation of synthetic test workloads (`cpu_burn`, `mem_burn`, `sleep_delay`, `child_spawner`, `fail_crash`), batch test scripts, exit code fault-injection testing. | 10.5% |
-| **Habiba Moahmed Omar** | `692400714` | **QA, Verification & Documentation** | `tests/test_runner.c`, `REPORT.md`, `README.md` | Automated test suite development (70 test assertions across 16 suites), regression testing, execution validation across edge cases, technical report authorship, user manual preparation. | 11.0% |
+| **Habiba Mohamed Omar** | `692400714` | **QA, Verification & Documentation** | `tests/test_runner.c`, `REPORT.md`, `README.md` | Automated test suite development (89 test assertions across 17 suites), regression testing, execution validation across edge cases, technical report authorship, user manual preparation. | 11.0% |
 
 ### 1.3 Team Subgroups and Workflow Coordination
 To ensure accountability, the 9 members operated in three collaborative functional squads:
-1. **Kernel & Architecture Squad (Omar Hani, Eslam Mohamed, Ahmed Mohamed)**: Responsible for OS process creation, Job Objects, process tree hierarchy, handle inheritance, and cross-platform build infrastructure.
-2. **Telemetry & Math Squad (Mariam Wagih, Mariam Yasser, Haneen Gamal)**: Responsible for memory counters (PSAPI), hardware timers (QPC), statistical algorithms ($\mu$, $\sigma$), I/O pipe drainage, and JSON/CSV/ASCII serialization.
-3. **UI, Verification & QA Squad (MennaAllah Gamal, Basmala Darwish, Habiba Moahmed)**: Responsible for the Win32 graphical application, background threading, synthetic workload benchmarks, automated test runner development, and academic report documentation.
+1. **Kernel & Architecture Squad (Omar Hani Mohamed, Eslam Mohamed Abdelmoniem, Ahmed Mohamed Ahmed)**: Responsible for OS process creation, Job Objects, process tree hierarchy, handle inheritance, and cross-platform build infrastructure.
+2. **Telemetry & Math Squad (Mariam Wagih, Mariam Yasser Abobakr, Haneen Gamal)**: Responsible for memory counters (PSAPI), hardware timers (QPC), statistical and time-series algorithms, I/O pipe drainage, and JSON/CSV/ASCII serialization.
+3. **UI, Verification & QA Squad (MennaAllah Gamal Ali, Basmala Darwish, Habiba Mohamed Omar)**: Responsible for the Win32 graphical application, background threading, synthetic workload benchmarks, automated test runner development, and academic report documentation.
 
 ---
 
@@ -74,6 +74,7 @@ The **Command Resource Reporter (CRR)** was designed and implemented to provide 
 - **FR-8 (Multi-Run Benchmarking)**: The system must support running a target $N$ times (`--repeat N`), calculating sample mean, minimum, maximum, and sample standard deviation.
 - **FR-9 (Multi-Format Serialization)**: Output must be available in Human-readable ASCII table, JSON format, and CSV format.
 - **FR-10 (Native Graphical Interface)**: A complete Win32 GUI must be provided to launch commands, view live progress, inspect metrics in a list grid, view captured stdout/stderr, and export reports to disk.
+- **FR-11 (Benchmark Time-Series Analysis)**: Repeated wall-time samples can be analyzed with EMA smoothing, sample Z-score outlier detection, and configurable threshold detection.
 
 ### 3.2 Non-Functional / Quality Requirements (NFR)
 - **NFR-1 (Language Rigor)**: 100% pure C (C11 standard). No C++, no external frameworks (Qt, Electron, .NET, Python).
@@ -101,6 +102,7 @@ The **Command Resource Reporter (CRR)** was designed and implemented to provide 
 4. **Multi-process builds (UC-4)**: `crr -- cmd.exe /c build.bat` launches a compiler driver that forks children; Job Object accounting aggregates their CPU and peak memory. Demonstrates FR-5.
 5. **Live GUI inspection (UC-5)**: An evaluator launches `crr_gui.exe`, clicks **Child Tree**, watches progress, inspects the 12-row grid and the captured stdout/report, then exports JSON. Demonstrates FR-10.
 6. **Pipe-safety check (UC-6)**: A command that writes 200 KB to stdout is run with `-c` and with `-n 3 -c`; both complete instead of deadlocking on a full pipe. Demonstrates the drain logic in §5.3.
+7. **Repeated-run analysis (UC-7)**: A developer runs `crr -n 10 --analyze --wall-time-threshold 0.5 -- workload.exe`; EMA shows the trend, Z-scores flag unusual samples, and the threshold marks runs at or above the 0.5 s budget. Analysis is written to stderr so JSON/CSV stdout remains machine-readable. Demonstrates FR-11.
 
 ### 3.6 High-Level Data Flow
 ```
@@ -231,6 +233,21 @@ if (PeekNamedPipe(hPipe, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) 
 
 Draining must happen whenever a pipe exists, even when the caller is not interested in the data. Benchmark mode (`--repeat N`) passes no output sink, so the supervisor routes pipe reads to a temporary discard buffer and frees it afterwards; otherwise a chatty child fills the 4 KB pipe buffer and blocks forever while the parent waits for exit. The regression suite runs a workload that writes 200 000 bytes (`bin/output_flood.exe`) with capture enabled and no sink, asserting completion within the 5 s timeout; the same workload under `-n 2 -c` completes both runs in about 1.7 s.
 
+### 5.4 Repeated Benchmark Analysis Algorithms
+CRR exposes these algorithms in `include/crr_stats.h`; the CLI applies them to the ordered wall-clock durations from repeated runs. `--analyze` requires at least two runs. The optional `--wall-time-threshold <seconds>` also enables analysis; without it, the benchmark's arithmetic mean is used as the threshold. Analysis prints to stderr to keep JSON/CSV output on stdout or in `-o` files parseable. The CLI uses EMA alpha `0.30` and an absolute Z-score cutoff of `2.0`.
+
+| Algorithm | Category | Formula / decision | Usage reason and finding | Complexity / comparison |
+| :--- | :--- | :--- | :--- | :--- |
+| Exponential Moving Average (EMA) | Online trend smoothing and monitoring | `E1 = x1`; `Et = alpha * xt + (1 - alpha) * E(t-1)`, `0 <= alpha <= 1` | Dampens short-lived timing noise and tracks the recent trend; lower alpha smooths more but reacts more slowly. | `O(n)` time, `O(1)` internal space. A single recurrence per observation; it does not identify anomalies by itself. |
+| Z-Score Outlier Detection | Statistical anomaly detection | `zi = (xi - mean) / s`, where `s = sqrt(sum((xi - mean)^2)/(n - 1))`; mark when `abs(zi) >= cutoff` | Finds samples unusually far from the run mean; CRR uses sample standard deviation and marks `|z| >= 2.0`. For fewer than two observations or a constant series, scores are zero and no samples are flagged. | `O(n)` time, `O(1)` internal space; two passes and more arithmetic than the other algorithms. Results can be misleading for very small or non-normal samples. |
+| Threshold Detection | Rule-based limit monitoring | Mark `xi >= threshold` | Answers whether a run met/exceeded a known performance budget; equality counts as a hit. It does not depend on the sample distribution. | `O(n)` time, `O(1)` internal space; a simple comparison per observation, but requires a meaningful threshold. |
+
+Together, the algorithms answer different questions: EMA shows the direction of change, Z-score highlights relative deviations, and threshold detection flags absolute budget crossings. The default mean threshold is a convenient reference, not necessarily a service-level objective. An outlier/threshold flag is a prompt for investigation, not proof of a regression.
+
+**Measured implementation performance:** A local microbenchmark on Windows 11 x64, GCC 15.2.0 with `-O2`, and an Intel Core i5-12450HX processed a common 1,000,000-value series for 20 iterations. Average time per algorithm pass: threshold detection **2.082 ms**, EMA **3.841 ms**, and Z-score **10.463 ms**. All scale linearly; threshold is fastest because it only compares, while Z-score computes sample mean/variance and then scores each value. These are environment-specific measurements, not universal timings.
+
+**Memory optimization:** `crr_compute_stats` now reads each metric directly from the run records instead of allocating nine temporary `double` arrays. This preserves report values while avoiding approximately `9 * sizeof(double) * run_count` bytes of temporary storage (typically 72 bytes per run).
+
 ---
 
 ## 6. GUI Design and Operation
@@ -296,16 +313,17 @@ Each assertion is checked by the runner's own `CHECK` macro, which prints `[PASS
 | Shells used | Windows PowerShell 5.1.26100.9818 and Git Bash |
 | Test command | `bin\test_runner.exe` (or `run_tests.bat`) |
 | GUI checks | `tools\test_gui_interactions.ps1` (Enter, resize/reflow, invalid-field messages, export gating, cancelled-benchmark count, Cancel, close-mid-run; 22 checks) |
-| Result | **70 assertions / 16 suites, 70 passed, 0 failed, exit code 0** |
+| Result | **89 assertions / 17 suites, 89 passed, 0 failed, exit code 0** |
 
 ### 7.3 Summary of Test Results
-The test suite executed **70 individual assertions** with a **100% pass rate (70/70)**:
+The test suite executed **89 individual assertions** with a **100% pass rate (89/89)**:
 
 | Test Suite Category | Assertions | Focus Area | Observed Behavior | Status |
 | :--- | :---: | :--- | :--- | :---: |
 | **Options Initialization** | 5 | Default struct configuration | Zero timeout, 1 repeat, child tracking and no capture by default | **PASS** |
 | **Byte & Time Formatting** | 7 | Scale transitions (B, KiB, MiB, GiB, ms, s, m) | Exact conversion matching across boundary scales | **PASS** |
 | **Statistics Calculations** | 6 | Sample mean, variance, min, max, stddev | $\mu = 2.0$, $\sigma = 1.0$ verified against ground truth | **PASS** |
+| **EMA, Z-Score & Threshold Analysis** | 19 | Smoothing, statistical anomaly and configured-limit detection | EMA recurrence, sample Z-score, threshold equality, and degenerate/invalid inputs verified | **PASS** |
 | **JSON & CSV Serialization** | 6 | Output compliance & header validation | Parsable JSON keys, CSV header, per-run and aggregate rows | **PASS** |
 | **Serializer Escaping** | 8 | Quotes/backslashes in Windows paths | JSON parses after escape fix; CSV doubles embedded quotes | **PASS** |
 | **Error Handling & Validation** | 8 | NULL/empty arguments, short buffers, unwritable output, malformed and non-finite `-t`, missing CLI binary | Every path returns an error instead of a silent success | **PASS** |
@@ -319,7 +337,7 @@ The test suite executed **70 individual assertions** with a **100% pass rate (70
 | **Detached Descendant Holding stdout** | 2 | Root exits immediately while a detached child keeps the inherited pipe open for ~8 s | Report returns in $< 2.5\,\text{s}$ instead of waiting for the orphan | **PASS** |
 | **Process Tree & Job Object Tracking** | 5 | Multi-process spawner & Job Object | $\ge 2$ processes tracked; child memory, page faults, and I/O write totals aggregated job-wide | **PASS** |
 | **Missing Command Classification** | 6 | Unresolvable names, quoted tokens, built-ins, non-zero exits | Missing targets report `CRR_ERR_SPAWN_FAILED`; real exit 42 and `echo` still succeed | **PASS** |
-| **TOTAL** | **70** | **All System Capabilities** | **Zero Failures Encountered** | **PASS** |
+| **TOTAL** | **89** | **All System Capabilities** | **Zero Failures Encountered** | **PASS** |
 
 ### 7.4 Defects Found and Resolved
 The suite was written before the fixes below were applied, and its first run failed exactly ten assertions (58 total, 48 passed). Each defect was reproduced at CLI/GUI level, fixed, and re-verified with the suite and a manual command. Rows 10–18 were found in later review passes and fixed with the same test-first discipline.
@@ -420,10 +438,10 @@ To verify system correctness, execute the automated test harness:
 *(Or directly run `bin\test_runner.exe`)*
 
 **Expected Result**:
-The test suite will execute 70 automated assertions across 16 test suites (Options; Bytes & Time formatters; Statistics; JSON/CSV serialization; serializer escaping; error handling & validation; exit codes; wall-clock timing; CPU utilization; peak working set; timeout termination; output capture; pipe drain without a sink; detached descendant holding stdout; missing command classification; Job Object process tree), finishing with exit code 0 and:
+The test suite will execute 89 automated assertions across 17 test suites (Options; Bytes & Time formatters; Statistics; EMA/Z-score/threshold analysis; JSON/CSV serialization; serializer escaping; error handling & validation; exit codes; wall-clock timing; CPU utilization; peak working set; timeout termination; output capture; pipe drain without a sink; detached descendant holding stdout; missing command classification; Job Object process tree), finishing with exit code 0 and:
 ```
 ====================================================================
- TEST SUMMARY: Total: 70 | Passed: 70 | Failed: 0
+ TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
 ====================================================================
 ```
 
@@ -569,7 +587,8 @@ The project successfully satisfied all requirements of the Intermediate Systems 
 - Engineered a dual interface consisting of a high-performance CLI tool and a responsive native Win32 GUI control panel.
 - Solved complex process lifecycle and synchronization challenges, including race conditions during process creation, multi-process Job Object accounting, and pipe deadlock avoidance.
 - Implemented multi-run statistical benchmarking with complete JSON/CSV export support, including RFC-conformant escaping of Windows paths.
-- Verified all functionality via **70 automated assertions across 16 suites**, all passing, plus scripted GUI screenshot evidence.
+- Added EMA, sample Z-score outlier detection, and threshold detection for repeated wall-time samples; locally measured each algorithm and documented its complexity and trade-offs.
+- Verified all functionality via **89 automated assertions across 17 suites**, all passing, plus scripted GUI screenshot evidence.
 - Documented the remaining gaps honestly (§7.5), including the POSIX fallback's reduced metric set and the lack of POSIX launch-failure classification.
 
 ### 9.2 Future Improvements
@@ -718,6 +737,6 @@ Benchmarking command across 3 runs: bin/cpu_burn.exe 150
 `bin\test_runner.exe` (last lines):
 ```
 ====================================================================
- TEST SUMMARY: Total: 70 | Passed: 70 | Failed: 0
+ TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
 ====================================================================
 ```

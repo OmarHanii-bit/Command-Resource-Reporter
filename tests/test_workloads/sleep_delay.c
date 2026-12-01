@@ -1,6 +1,8 @@
 /**
  * @file sleep_delay.c
  * @brief Controlled wall-clock delay test workload.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads;
+ *                 Mariam Yasser Abobakr (692400268) - Timer & Benchmark Statistics.
  *
  * Systems Testing Purpose:
  * Puts the calling thread into a sleeping state for a designated number of milliseconds.

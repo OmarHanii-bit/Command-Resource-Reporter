@@ -1,6 +1,7 @@
 /**
  * @file crr_stats.c
  * @brief Statistical calculation algorithms for multi-run benchmarks.
+ * @responsibility Mariam Yasser Abobakr (692400268) - Timer & Benchmark Statistics.
  *
  * This module computes descriptive statistics for multi-run evaluations.
  *
@@ -18,30 +19,60 @@
  */
 
 #include "crr_stats.h"
-#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 
+typedef enum {
+    METRIC_WALL_TIME,
+    METRIC_USER_CPU,
+    METRIC_KERNEL_CPU,
+    METRIC_TOTAL_CPU,
+    METRIC_CPU_UTILIZATION,
+    METRIC_MAX_RSS,
+    METRIC_PAGE_FAULTS,
+    METRIC_IO_READ,
+    METRIC_IO_WRITE
+} metric_kind_t;
+
+static double get_metric_value(const crr_metrics_t *run, metric_kind_t metric) {
+    switch (metric) {
+        case METRIC_WALL_TIME:       return run->wall_time_sec;
+        case METRIC_USER_CPU:        return run->user_cpu_time_sec;
+        case METRIC_KERNEL_CPU:      return run->kernel_cpu_time_sec;
+        case METRIC_TOTAL_CPU:       return run->total_cpu_time_sec;
+        case METRIC_CPU_UTILIZATION: return run->cpu_utilization_pct;
+        case METRIC_MAX_RSS:         return (double)run->max_rss_bytes;
+        case METRIC_PAGE_FAULTS:     return (double)run->page_faults;
+        case METRIC_IO_READ:         return (double)run->io_read_bytes;
+        case METRIC_IO_WRITE:        return (double)run->io_write_bytes;
+    }
+    return 0.0;
+}
+
 /**
- * @brief Computes min, max, mean, and standard deviation for a continuous double array.
+ * @brief Computes min, max, mean, and sample standard deviation for one run metric.
  *
- * @param values  Array of double-precision floating point observations
+ * @param runs    Array of execution measurements
  * @param count   Number of elements in the array
+ * @param metric  Metric to extract from each run
  * @param out     Output pointer for the statistical metric container
  */
-static void compute_single_metric(const double *values, size_t count, crr_stat_metric_t *out) {
+static void compute_single_metric(const crr_metrics_t *runs,
+                                  size_t count,
+                                  metric_kind_t metric,
+                                  crr_stat_metric_t *out) {
     if (count == 0) {
         memset(out, 0, sizeof(*out));
         return;
     }
 
     /* Pass 1: Find min, max, and compute sum for arithmetic mean */
-    double min = values[0];
-    double max = values[0];
+    double min = get_metric_value(&runs[0], metric);
+    double max = min;
     double sum = 0.0;
 
     for (size_t i = 0; i < count; ++i) {
-        double v = values[i];
+        double v = get_metric_value(&runs[i], metric);
         if (v < min) min = v;
         if (v > max) max = v;
         sum += v;
@@ -52,7 +83,7 @@ static void compute_single_metric(const double *values, size_t count, crr_stat_m
     /* Pass 2: Compute sum of squared deviations from the sample mean */
     double var_sum = 0.0;
     for (size_t i = 0; i < count; ++i) {
-        double diff = values[i] - mean;
+        double diff = get_metric_value(&runs[i], metric) - mean;
         var_sum += diff * diff;
     }
 
@@ -68,8 +99,8 @@ static void compute_single_metric(const double *values, size_t count, crr_stat_m
 /**
  * @brief Computes comprehensive multi-run statistics across all resource metrics.
  *
- * Extracts each metric into temporary contiguous arrays and computes individual
- * statistical summaries, while aggregating run success, failure, and timeout tallies.
+ * Extracts each metric directly from the run records and computes its summary without
+ * allocating temporary arrays, while aggregating success, failure, and timeout tallies.
  *
  * @param runs     Array of individual run metrics
  * @param count    Number of runs in the array
@@ -81,26 +112,7 @@ void crr_compute_stats(const crr_metrics_t *runs, size_t count, crr_stats_summar
     memset(summary, 0, sizeof(*summary));
     summary->runs_count = count;
 
-    /* Allocate contiguous working arrays for each metric dimension */
-    double *wall_times   = (double*)malloc(count * sizeof(double));
-    double *user_cpus    = (double*)malloc(count * sizeof(double));
-    double *kernel_cpus  = (double*)malloc(count * sizeof(double));
-    double *total_cpus   = (double*)malloc(count * sizeof(double));
-    double *cpu_utils    = (double*)malloc(count * sizeof(double));
-    double *max_rsss     = (double*)malloc(count * sizeof(double));
-    double *page_faults  = (double*)malloc(count * sizeof(double));
-    double *io_reads     = (double*)malloc(count * sizeof(double));
-    double *io_writes    = (double*)malloc(count * sizeof(double));
-
-    /* Verify memory allocations succeeded */
-    if (!wall_times || !user_cpus || !kernel_cpus || !total_cpus ||
-        !cpu_utils || !max_rsss || !page_faults || !io_reads || !io_writes) {
-        free(wall_times); free(user_cpus); free(kernel_cpus); free(total_cpus);
-        free(cpu_utils); free(max_rsss); free(page_faults); free(io_reads); free(io_writes);
-        return;
-    }
-
-    /* Populate metric arrays and count run outcomes */
+    /* Aggregate outcomes without allocating temporary per-metric arrays. */
     for (size_t i = 0; i < count; ++i) {
         const crr_metrics_t *m = &runs[i];
 
@@ -112,37 +124,79 @@ void crr_compute_stats(const crr_metrics_t *runs, size_t count, crr_stats_summar
         } else {
             summary->failed_runs++;
         }
-
-        wall_times[i]   = m->wall_time_sec;
-        user_cpus[i]    = m->user_cpu_time_sec;
-        kernel_cpus[i]  = m->kernel_cpu_time_sec;
-        total_cpus[i]   = m->total_cpu_time_sec;
-        cpu_utils[i]    = m->cpu_utilization_pct;
-        max_rsss[i]     = (double)m->max_rss_bytes;
-        page_faults[i]  = (double)m->page_faults;
-        io_reads[i]     = (double)m->io_read_bytes;
-        io_writes[i]    = (double)m->io_write_bytes;
     }
 
-    /* Compute statistics for each individual metric */
-    compute_single_metric(wall_times, count, &summary->wall_time);
-    compute_single_metric(user_cpus, count, &summary->user_cpu);
-    compute_single_metric(kernel_cpus, count, &summary->kernel_cpu);
-    compute_single_metric(total_cpus, count, &summary->total_cpu);
-    compute_single_metric(cpu_utils, count, &summary->cpu_utilization);
-    compute_single_metric(max_rsss, count, &summary->max_rss_bytes);
-    compute_single_metric(page_faults, count, &summary->page_faults);
-    compute_single_metric(io_reads, count, &summary->io_read_bytes);
-    compute_single_metric(io_writes, count, &summary->io_write_bytes);
+    compute_single_metric(runs, count, METRIC_WALL_TIME, &summary->wall_time);
+    compute_single_metric(runs, count, METRIC_USER_CPU, &summary->user_cpu);
+    compute_single_metric(runs, count, METRIC_KERNEL_CPU, &summary->kernel_cpu);
+    compute_single_metric(runs, count, METRIC_TOTAL_CPU, &summary->total_cpu);
+    compute_single_metric(runs, count, METRIC_CPU_UTILIZATION, &summary->cpu_utilization);
+    compute_single_metric(runs, count, METRIC_MAX_RSS, &summary->max_rss_bytes);
+    compute_single_metric(runs, count, METRIC_PAGE_FAULTS, &summary->page_faults);
+    compute_single_metric(runs, count, METRIC_IO_READ, &summary->io_read_bytes);
+    compute_single_metric(runs, count, METRIC_IO_WRITE, &summary->io_write_bytes);
+}
 
-    /* Free temporary working arrays */
-    free(wall_times);
-    free(user_cpus);
-    free(kernel_cpus);
-    free(total_cpus);
-    free(cpu_utils);
-    free(max_rsss);
-    free(page_faults);
-    free(io_reads);
-    free(io_writes);
+int crr_compute_ema(const double *values, size_t count, double alpha, double *output) {
+    if (!values || !output || count == 0 || !isfinite(alpha) || alpha < 0.0 || alpha > 1.0) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!isfinite(values[i])) return -1;
+    }
+
+    output[0] = values[0];
+    for (size_t i = 1; i < count; ++i) {
+        output[i] = alpha * values[i] + (1.0 - alpha) * output[i - 1];
+    }
+    return 0;
+}
+
+int crr_detect_zscore_outliers(const double *values,
+                               size_t count,
+                               double cutoff,
+                               double *z_scores,
+                               bool *outliers) {
+    if (!values || !z_scores || !outliers || count == 0 ||
+        !isfinite(cutoff) || cutoff <= 0.0) {
+        return -1;
+    }
+
+    long double mean = 0.0L;
+    long double squared_deviation_sum = 0.0L;
+    for (size_t i = 0; i < count; ++i) {
+        if (!isfinite(values[i])) return -1;
+        long double value = (long double)values[i];
+        long double delta = value - mean;
+        mean += delta / (long double)(i + 1);
+        squared_deviation_sum += delta * (value - mean);
+    }
+
+    double standard_deviation = (count > 1)
+        ? sqrt((double)(squared_deviation_sum / (long double)(count - 1)))
+        : 0.0;
+    if (!isfinite(standard_deviation)) return -1;
+
+    for (size_t i = 0; i < count; ++i) {
+        z_scores[i] = standard_deviation > 0.0
+            ? (double)(((long double)values[i] - mean) / (long double)standard_deviation)
+            : 0.0;
+        if (!isfinite(z_scores[i])) return -1;
+        outliers[i] = fabs(z_scores[i]) >= cutoff;
+    }
+    return 0;
+}
+
+int crr_detect_threshold(const double *values,
+                         size_t count,
+                         double threshold,
+                         bool *detected) {
+    if (!values || !detected || count == 0 || !isfinite(threshold)) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        if (!isfinite(values[i])) return -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        detected[i] = values[i] >= threshold;
+    }
+    return 0;
 }

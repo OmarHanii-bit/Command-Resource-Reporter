@@ -1,6 +1,7 @@
 /**
  * @file crr_executor_posix.c
  * @brief POSIX-compliant process execution supervisor and kernel metrics collector.
+ * @responsibility Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
  *
  * This module provides the cross-platform POSIX implementation of the CRR execution engine:
  * 1. Process Spawning:

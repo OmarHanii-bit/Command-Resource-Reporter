@@ -167,3 +167,22 @@ Known limitations are listed in REPORT.md §7.5 and README §11. They are record
 POSIX fallback is reduced, the GUI is Windows-only with DPI-unscaled fonts, ANSI APIs limit
 non-ASCII paths, export dialogs are modal and untested by automation, and output written by a
 detached descendant after the root exits is not included in the report.
+
+---
+
+## 7. Benchmark analysis algorithms and ownership update (2026-12-01)
+
+- Added Exponential Moving Average (EMA), sample Z-score outlier detection, and threshold detection
+  to the existing statistics module and CLI. `--analyze` requires repeated runs; an optional
+  `--wall-time-threshold` flags wall-time samples at or above the specified seconds. The analysis
+  table goes to stderr, preserving JSON/CSV output.
+- Documented each algorithm's category, formula, intended use, complexity, limits, and comparative
+  microbenchmark in `README.md`, `REPORT.md`, and its draw.io report copy.
+- Added 19 focused algorithm assertions, bringing the current suite to **89 assertions across 17
+  suites**. The pre-extension 70-assertion result above is preserved as historical verification.
+- Removed nine temporary metric arrays from `crr_compute_stats`; summary values are computed
+  directly from the run records, saving approximately 72 bytes of temporary memory per run.
+- Added the supplied member names and identifiers to ownership headers and documentation, and
+  corrected Habiba Mohamed Omar's name in the report copies.
+- No existing diagrams, reports, workloads, or project files were removed: these are retained
+  deliverables or active project inputs, not confirmed redundant artifacts.

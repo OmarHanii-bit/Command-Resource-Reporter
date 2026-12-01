@@ -1,6 +1,8 @@
 /**
  * @file mem_burn.c
  * @brief Controlled memory allocation and page-commit test workload.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads;
+ *                 Mariam Wagih (692400619) - Memory & PSAPI Specialist.
  *
  * Systems Testing Purpose:
  * When a process calls malloc(), modern virtual-memory operating systems perform

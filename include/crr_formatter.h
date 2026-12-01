@@ -1,6 +1,7 @@
 /**
  * @file crr_formatter.h
  * @brief Output formatting, serialization, and report generation interface.
+ * @responsibility Haneen Gamal (692400593) - I/O & Data Formatters.
  *
  * This header defines functions for converting raw binary metrics and statistical
  * summaries into human-readable tables, RFC 8259-compliant JSON objects, and

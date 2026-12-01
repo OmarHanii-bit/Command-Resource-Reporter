@@ -1,3 +1,4 @@
+# Responsibility: Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
 CC ?= gcc
 CFLAGS ?= -std=c11 -Wall -Wextra -O2 -Iinclude
 WINDRES ?= windres

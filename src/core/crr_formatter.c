@@ -1,6 +1,7 @@
 /**
  * @file crr_formatter.c
  * @brief Implementation of report formatters, unit converters, and serializers.
+ * @responsibility Haneen Gamal (692400593) - I/O & Data Formatters.
  *
  * This module converts internal metrics structures into:
  * 1. Human-Readable ASCII reports (with aligned columns and binary unit prefixes).

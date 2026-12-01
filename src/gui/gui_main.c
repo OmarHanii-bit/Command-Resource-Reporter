@@ -1,6 +1,7 @@
 /**
  * @file gui_main.c
  * @brief Native Win32 Graphical User Interface (GUI) Control Panel.
+ * @responsibility MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
  *
  * Implemented 100% in pure C (C11 standard) using native Windows Win32 APIs:
  * 1. Win32 Architecture & Non-Blocking Design:

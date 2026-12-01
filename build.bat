@@ -1,4 +1,5 @@
 @echo off
+rem Responsibility: Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
 setlocal enabledelayedexpansion
 
 echo ====================================================================

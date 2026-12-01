@@ -1,6 +1,7 @@
 /**
  * @file main.c
  * @brief Command Line Interface (CLI) entry point and command-line parser.
+ * @responsibility Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
  *
  * This module implements the console interface for the Command Resource Reporter:
  * 1. Command-Line Argument Parsing:
@@ -37,6 +38,57 @@
 #else
 #include <time.h>
 #endif
+
+#define ANALYSIS_EMA_ALPHA 0.30
+#define ANALYSIS_ZSCORE_CUTOFF 2.0
+
+static int print_benchmark_analysis(const crr_metrics_t *runs,
+                                   size_t count,
+                                   double wall_time_threshold,
+                                   bool threshold_is_custom) {
+    size_t workspace_size = count * (3 * sizeof(double) + 2 * sizeof(bool));
+    double *workspace = (double*)malloc(workspace_size);
+    if (!workspace) return -1;
+
+    double *wall_times = workspace;
+    double *ema = wall_times + count;
+    double *z_scores = ema + count;
+    bool *outliers = (bool*)(z_scores + count);
+    bool *threshold_hits = outliers + count;
+    for (size_t i = 0; i < count; ++i) {
+        wall_times[i] = runs[i].wall_time_sec;
+    }
+
+    int result = crr_compute_ema(wall_times, count, ANALYSIS_EMA_ALPHA, ema);
+    if (result == 0) {
+        result = crr_detect_zscore_outliers(wall_times, count,
+                                             ANALYSIS_ZSCORE_CUTOFF, z_scores, outliers);
+    }
+    if (result == 0) {
+        result = crr_detect_threshold(wall_times, count,
+                                      wall_time_threshold, threshold_hits);
+    }
+    if (result != 0) {
+        free(workspace);
+        return -1;
+    }
+
+    fprintf(stderr,
+            "\nBenchmark analysis: wall time (seconds), %zu runs\n"
+            "EMA alpha: %.2f | Z-score outlier cutoff: |z| >= %.1f\n"
+            "Threshold: wall time >= %.6f s (%s)\n"
+            "Run  Measured     EMA          Z-score      Outlier  Threshold\n",
+            count, ANALYSIS_EMA_ALPHA, ANALYSIS_ZSCORE_CUTOFF,
+            wall_time_threshold, threshold_is_custom ? "user-specified" : "benchmark mean");
+    for (size_t i = 0; i < count; ++i) {
+        fprintf(stderr, "%-4zu %-12.6f %-12.6f %-12.4f %-8s %s\n",
+                i + 1, wall_times[i], ema[i], z_scores[i],
+                outliers[i] ? "yes" : "no",
+                threshold_hits[i] ? "yes" : "no");
+    }
+    free(workspace);
+    return 0;
+}
 
 /**
  * @brief Returns the CPU time consumed by the CRR process itself, in 100 ns units.
@@ -92,6 +144,8 @@ static void print_help(const char *prog_name) {
     printf("  -q, --quiet              Suppress child process stdout and stderr\n");
     printf("  -c, --capture            Capture child output into internal buffer\n");
     printf("      --no-children        Disable Windows Job Object child process tree aggregation\n");
+    printf("      --analyze            Analyze repeated wall times with EMA and Z-score\n");
+    printf("      --wall-time-threshold <seconds>  Also flag runs at or above this limit\n");
     printf("  -v, --verbose            Print diagnostics to stderr (keeps stdout reports parseable)\n\n");
     printf("EXAMPLES:\n");
     printf("  %s -- ping 127.0.0.1 -n 3\n", prog_name);
@@ -185,6 +239,9 @@ int main(int argc, char *argv[]) {
 
     int cmd_start_idx = -1;
     char *dynamic_command = NULL;
+    bool analyze_benchmark = false;
+    bool custom_wall_time_threshold = false;
+    double wall_time_threshold = 0.0;
 
     /* Parse command-line options */
     for (int i = 1; i < argc; ++i) {
@@ -234,6 +291,22 @@ int main(int argc, char *argv[]) {
                 fprintf(stderr, "Error: Unknown format '%s'. Valid options: human, json, csv\n", argv[i]);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--analyze") == 0) {
+            analyze_benchmark = true;
+        } else if (strcmp(argv[i], "--wall-time-threshold") == 0) {
+            if (++i >= argc) {
+                fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
+                return 1;
+            }
+            char *endptr = NULL;
+            wall_time_threshold = strtod(argv[i], &endptr);
+            if (endptr == argv[i] || *endptr != '\0' ||
+                !isfinite(wall_time_threshold) || wall_time_threshold < 0.0) {
+                fprintf(stderr, "Error: Wall-time threshold must be a finite number of seconds >= 0\n");
+                return 1;
+            }
+            analyze_benchmark = true;
+            custom_wall_time_threshold = true;
         } else if (strcmp(argv[i], "-o") == 0 || strcmp(argv[i], "--output") == 0) {
             if (++i >= argc) {
                 fprintf(stderr, "Error: Missing argument for %s\n", argv[i - 1]);
@@ -267,6 +340,10 @@ int main(int argc, char *argv[]) {
     if (cmd_start_idx < 0 || cmd_start_idx >= argc) {
         fprintf(stderr, "Error: No command specified to execute.\n");
         fprintf(stderr, "Try '%s --help' for more information.\n", argv[0]);
+        return 1;
+    }
+    if (analyze_benchmark && opts.repeat_count < 2) {
+        fprintf(stderr, "Error: benchmark analysis requires --repeat of at least 2\n");
         return 1;
     }
 
@@ -427,6 +504,9 @@ int main(int argc, char *argv[]) {
     /* Calculate descriptive statistics across all runs */
     crr_stats_summary_t summary;
     crr_compute_stats(runs, opts.repeat_count, &summary);
+    if (analyze_benchmark && !custom_wall_time_threshold) {
+        wall_time_threshold = summary.wall_time.mean;
+    }
 
     size_t report_cap = 16384 + (opts.repeat_count * 256);
     char *report_buf = (char*)malloc(report_cap);
@@ -453,6 +533,13 @@ int main(int argc, char *argv[]) {
             report_ok = -1;
         }
         free(report_buf);
+    }
+
+    if (report_ok == 0 && analyze_benchmark &&
+        print_benchmark_analysis(runs, opts.repeat_count,
+                                 wall_time_threshold, custom_wall_time_threshold) != 0) {
+        fprintf(stderr, "CRR Analysis Error: failed to allocate or compute benchmark analysis.\n");
+        report_ok = -1;
     }
 
     free(runs);

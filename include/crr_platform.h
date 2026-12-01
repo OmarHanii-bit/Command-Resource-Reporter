@@ -1,6 +1,7 @@
 /**
  * @file crr_platform.h
  * @brief Platform abstraction and operating system detection header.
+ * @responsibility Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
  *
  * This file detects whether the compilation target is Microsoft Windows or a
  * POSIX-compliant operating system (Linux, macOS, BSD). It pulls in the appropriate

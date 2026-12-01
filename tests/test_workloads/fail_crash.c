@@ -1,6 +1,7 @@
 /**
  * @file fail_crash.c
  * @brief Fault injection and exit code verification workload.
+ * @responsibility Basmala Darwish (692400400) - Test Harness & Workloads.
  *
  * Systems Testing Purpose:
  * Returns a specific non-zero exit code or deliberately triggers an unhandled

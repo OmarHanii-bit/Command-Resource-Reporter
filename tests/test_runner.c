@@ -1,13 +1,15 @@
 /**
  * @file test_runner.c
  * @brief Comprehensive automated unit and integration test runner for CRR.
+ * @responsibility Habiba Mohamed Omar (692400714) - QA, Verification & Documentation.
  *
- * This test suite executes 70 assertions across 16 test suites:
+ * This test suite executes 89 assertions across 17 test suites:
  * 1. Unit Tests:
  *    - Options initialization defaults.
  *    - Byte formatting thresholds (B, KiB, MiB, GiB).
  *    - Time formatting thresholds (ms, s, m).
  *    - Statistics math verification (sample mean, Bessel-corrected standard deviation).
+ *    - EMA, Z-score outlier, and threshold detection algorithms.
  *    - JSON and CSV serialization formatting.
  *
  * 2. Integration and Systems Tests:
@@ -127,6 +129,69 @@ static void test_stats_math(void) {
     TEST_ASSERT(fabs(sum.wall_time.max - 3.0) < 0.0001, "Wall time max is 3.0");
     TEST_ASSERT(fabs(sum.wall_time.stddev - 1.0) < 0.0001, "Wall time stddev is 1.0");
     TEST_ASSERT(fabs(sum.max_rss_bytes.mean - 2000.0) < 0.0001, "Max RSS mean is 2000");
+}
+
+static void test_analysis_algorithms(void) {
+    printf("[TEST SUITE] EMA, Z-Score & Threshold Analysis\n");
+
+    const double observations[] = {1.0, 2.0, 3.0};
+    double ema[3];
+    TEST_ASSERT(crr_compute_ema(observations, 3, 0.5, ema) == 0,
+                "EMA accepts a valid series and alpha");
+    TEST_ASSERT(fabs(ema[0] - 1.0) < 0.000001 &&
+                fabs(ema[1] - 1.5) < 0.000001 &&
+                fabs(ema[2] - 2.25) < 0.000001,
+                "EMA follows the recursive smoothing formula");
+    TEST_ASSERT(crr_compute_ema(observations, 3, 1.0, ema) == 0 &&
+                ema[2] == observations[2],
+                "EMA alpha 1 returns the original observations");
+    TEST_ASSERT(crr_compute_ema(observations, 3, 0.0, ema) == 0 &&
+                ema[2] == observations[0],
+                "EMA alpha 0 holds the first observation");
+    TEST_ASSERT(crr_compute_ema(observations, 3, 1.1, ema) == -1,
+                "EMA rejects alpha outside [0, 1]");
+    const double invalid_observation[] = {1.0, NAN};
+    TEST_ASSERT(crr_compute_ema(invalid_observation, 2, 0.5, ema) == -1,
+                "EMA rejects non-finite observations");
+
+    const double anomaly_series[] = {10.0, 10.0, 10.0, 10.0, 10.0, 100.0};
+    double z_scores[6];
+    bool outliers[6];
+    TEST_ASSERT(crr_detect_zscore_outliers(anomaly_series, 6, 2.0, z_scores, outliers) == 0,
+                "Z-score detection accepts a valid series");
+    TEST_ASSERT(z_scores[5] > 2.0 && outliers[5],
+                "Z-score flags the high-value anomaly");
+    TEST_ASSERT(!outliers[0], "Z-score leaves an ordinary observation unflagged");
+    const double constant_series[] = {4.0, 4.0, 4.0};
+    double constant_scores[3];
+    bool constant_outliers[3];
+    TEST_ASSERT(crr_detect_zscore_outliers(constant_series, 3, 2.0,
+                                           constant_scores, constant_outliers) == 0 &&
+                constant_scores[1] == 0.0 && !constant_outliers[1],
+                "Z-score treats a constant series as having no outliers");
+    double singleton_score;
+    bool singleton_outlier;
+    TEST_ASSERT(crr_detect_zscore_outliers(observations, 1, 2.0,
+                                           &singleton_score, &singleton_outlier) == 0 &&
+                singleton_score == 0.0 && !singleton_outlier,
+                "Z-score handles a single observation without division by zero");
+    TEST_ASSERT(crr_detect_zscore_outliers(anomaly_series, 6, 0.0, z_scores, outliers) == -1,
+                "Z-score rejects a non-positive cutoff");
+    TEST_ASSERT(crr_detect_zscore_outliers(invalid_observation, 2, 2.0,
+                                           z_scores, outliers) == -1,
+                "Z-score rejects non-finite observations");
+
+    const double threshold_series[] = {0.5, 1.0, 1.5};
+    bool threshold_hits[3];
+    TEST_ASSERT(crr_detect_threshold(threshold_series, 3, 1.0, threshold_hits) == 0,
+                "Threshold detection accepts a valid series");
+    TEST_ASSERT(!threshold_hits[0], "Threshold detection leaves values below the limit clear");
+    TEST_ASSERT(threshold_hits[1], "Threshold detection includes a value equal to the limit");
+    TEST_ASSERT(threshold_hits[2], "Threshold detection flags values above the limit");
+    TEST_ASSERT(crr_detect_threshold(threshold_series, 3, INFINITY, threshold_hits) == -1,
+                "Threshold detection rejects a non-finite limit");
+    TEST_ASSERT(crr_detect_threshold(invalid_observation, 2, 1.0, threshold_hits) == -1,
+                "Threshold detection rejects non-finite observations");
 }
 
 /**
@@ -519,6 +584,7 @@ int main(void) {
     test_options_init();
     test_byte_and_time_formatters();
     test_stats_math();
+    test_analysis_algorithms();
     test_json_and_csv_serialization();
     test_serializer_escaping();
     test_error_handling();

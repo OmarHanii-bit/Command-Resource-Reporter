@@ -3,7 +3,7 @@
 [![Language](https://img.shields.io/badge/Language-C11-00599C.svg)](https://en.wikipedia.org/wiki/C11_(C_standard_revision))
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20POSIX-blue.svg)](https://en.wikipedia.org/wiki/Microsoft_Windows)
 [![Build](https://img.shields.io/badge/Build-GCC%20%7C%20Make-success.svg)](#building-the-project)
-[![Tests](https://img.shields.io/badge/Tests-70%2F70%20Passing-brightgreen.svg)](#testing-and-validation)
+[![Tests](https://img.shields.io/badge/Tests-89%2F89%20Passing-brightgreen.svg)](#testing-and-validation)
 
 > **Systems Programming Tool (Intermediate Level)**: A high-precision systems utility implemented strictly in the **C Programming Language** that executes any arbitrary command and measures its exact operating-system resource consumption, including high-resolution wall-clock elapsed time, user and kernel CPU execution time, CPU utilization percentage, peak resident set size (Peak Working Set / Max RSS), page fault counts, file/device I/O counters, and recursive child process tree accounting via Windows Job Objects.
 
@@ -30,6 +30,22 @@ Performance optimization and systems troubleshooting require exact empirical mea
 
 **Command Resource Reporter (CRR)** bridges this gap. It acts as a transparent, high-precision process supervisor that spawns target commands, attaches native operating system accounting facilities, monitors execution asynchronously, and serializes comprehensive resource reports in Human-readable, JSON, and CSV formats.
 
+### Team and code ownership
+
+The ownership tags at the start of source files map these responsibilities to the project modules:
+
+| Member | Student ID | Role | Primary modules |
+| :--- | :--- | :--- | :--- |
+| Omar Hani Mohamed | `692400470` | Team Lead & Systems Architect | `crr.h`, `crr_platform.h`, CLI, build scripts |
+| Eslam Mohamed Abdelmoniem | `692400314` | Kernel & Process Lead | Windows process lifecycle, `crr_executor.h` |
+| Ahmed Mohamed Ahmed | `692400377` | Job Objects & Tree Accounting | Windows process tree, `child_spawner.c` |
+| Mariam Wagih | `692400619` | Memory & PSAPI Specialist | Windows memory metrics, `mem_burn.c` |
+| Mariam Yasser Abobakr | `692400268` | Timer & Benchmark Statistics | `crr_stats.c/.h`, timing workload, analysis algorithms |
+| Haneen Gamal | `692400593` | I/O & Data Formatters | Pipe I/O and `crr_formatter.c/.h` |
+| MennaAllah Gamal Ali | `692400739` | GUI Front-End Engineer | Win32 GUI, resources, manifest |
+| Basmala Darwish | `692400400` | Test Harness & Workloads | Workload programs and `run_tests.bat` |
+| Habiba Mohamed Omar | `692400714` | QA, Verification & Documentation | Test runner, `README.md`, `REPORT.md` |
+
 ---
 
 ## 2. Key Features
@@ -42,6 +58,8 @@ Performance optimization and systems troubleshooting require exact empirical mea
 - **I/O Counters**: Records exact byte counts and operation frequencies for file and device read/write calls via `GetProcessIoCounters`.
 - **Configurable Timeout Enforcement**: Automatically terminates runaway or hanging processes after a user-defined threshold (`--timeout <time>`).
 - **Benchmark / Repeat Mode**: Supports running benchmarks $N$ times (`--repeat <N>`) and calculating full descriptive statistics: minimum, maximum, sample mean, and standard deviation ($\sigma$).
+- **Benchmark Time-Series Analysis**: Optional `--analyze` processing applies EMA smoothing, Z-score outlier detection, and a wall-time threshold to repeated measurements.
+- **Low-Memory Statistics**: Benchmark summary computation reads metrics directly from run records instead of allocating nine temporary arrays.
 - **Multi-Format Serialization**: Emits cleanly formatted ASCII tables, RFC 8259-compliant JSON (`--format json`), or RFC 4180-compliant CSV (`--format csv`).
 - **Native Dual Interface**: Includes both a robust command-line interface (`crr.exe`) and an interactive graphical control panel (`crr_gui.exe`) built with pure Win32 API and common controls.
 
@@ -89,6 +107,10 @@ Command Resource Reporter/
 ├── run_tests.bat                   # 1-Click test suite execution script
 ├── README.md                       # Complete evaluator documentation
 ├── REPORT.md                       # Comprehensive 10-section academic project report
+├── REPORT_drawio.md                # Separate report copy for the draw.io conversion
+├── REPORT_architecture.drawio      # Editable architecture diagram
+├── FILE_LINKS.md                   # Source-file relationship guide
+├── PROJECT_FILE_MAP.drawio         # Editable source/build-flow diagrams
 ├── CHANGES.md                      # Consolidated change log for the final submission
 ├── include/
 │   ├── crr.h                       # Public API types and metric structures
@@ -110,7 +132,7 @@ Command Resource Reporter/
 │       ├── resource.rc             # Windows resource file
 │       └── app.manifest            # ComCtl32 v6 visual styles & DPI awareness
 ├── tests/
-│   ├── test_runner.c               # Comprehensive automated test suite (70 asserts)
+│   ├── test_runner.c               # Comprehensive automated test suite (89 asserts)
 │   └── test_workloads/
 │       ├── cpu_burn.c              # Controlled CPU load workload generator
 │       ├── mem_burn.c              # Controlled physical memory commitment workload
@@ -179,6 +201,8 @@ bin\crr.exe [options] "<command>"
 | `-q`, `--quiet` | None | Suppress child process stdout/stderr |
 | `-c`, `--capture` | None | Buffer child output and display before metrics; safe with `-n` |
 | `--no-children` | None | Disable Windows Job Object tree tracking |
+| `--analyze` | None | Analyze repeated wall times with EMA and Z-score; requires at least 2 runs |
+| `--wall-time-threshold` | `<seconds>` | Flag repeated wall-time samples at or above this limit; also enables analysis |
 | `-v`, `--verbose` | None | Print diagnostics to stderr (parsed command, limits, per-run status/timing, CRR's own supervision CPU cost); stdout reports stay parseable |
 
 ### Practical Usage Examples
@@ -208,6 +232,26 @@ bin\crr.exe [options] "<command>"
    bin\crr.exe -f csv -o results.csv -- bin\cpu_burn.exe 300
    ```
 
+6. **Analyze repeated wall times** (the analysis table goes to stderr, leaving JSON/CSV stdout clean):
+   ```cmd
+   bin\crr.exe -n 10 --analyze --wall-time-threshold 0.5 -- bin\sleep_delay.exe 300
+   ```
+   `--analyze` requires at least two runs. Without an explicit `--wall-time-threshold`, runs at or above the benchmark mean are marked. EMA uses alpha `0.30`; Z-score marks `|z| >= 2.0`.
+
+### Benchmark analysis algorithms
+
+The public statistics API (`include/crr_stats.h`) can process any finite numeric series. The CLI currently applies the algorithms to wall-clock time for each repeated run. Each operation is linear in the observation count; APIs use constant auxiliary memory when callers supply output buffers.
+
+| Algorithm | Category | Formula / decision | Usage reason | Cost and trade-off |
+| :--- | :--- | :--- | :--- | :--- |
+| Exponential Moving Average (EMA) | Online trend smoothing / monitoring | `E1 = x1`; `Et = alpha * xt + (1 - alpha) * E(t-1)` | Smooths run-to-run noise while emphasizing recent measurements; smaller alpha smooths more but lags changes. | `O(n)` time, `O(1)` internal space; one recurrence per sample after validation. |
+| Z-Score Outlier Detection | Statistical anomaly detection | `zi = (xi - mean) / sample_stddev`; outlier if `abs(zi) >= cutoff` | Finds unusually high or low runs relative to the sample; default cutoff is `2.0`. | `O(n)` time, `O(1)` internal space; needs a baseline and is sensitive to small or non-normal samples. |
+| Threshold Detection | Rule-based limit monitoring | `hit_i = (xi >= threshold)` | Checks a known performance budget directly; unlike Z-score, it does not depend on the sample distribution. | `O(n)` time, `O(1)` internal space; fastest simple comparison, but the limit must be chosen meaningfully. |
+
+**Combined findings:** EMA displays the smoothed trend, Z-score highlights relative anomalies, and threshold detection flags violations of a chosen budget. If no threshold is supplied, CRR uses the benchmark mean as the comparison line. A flag is diagnostic evidence, not proof of a defect; investigate the command, environment, and sample size before drawing conclusions.
+
+**Observed performance:** On Windows 11 x64 with GCC 15.2.0 (`-O2`) and a 12th Gen Intel Core i5-12450HX, a local microbenchmark processed the same 1,000,000-value series 20 times. Average API times per pass were **2.082 ms** for threshold detection, **3.841 ms** for EMA, and **10.463 ms** for Z-score. These timings depend on hardware/compiler; asymptotically, all three are `O(n)`. Z-score takes longer because it calculates sample mean/variance and then scores the series, while threshold detection does comparisons only.
+
 ---
 
 ## 8. Running the GUI Control Panel
@@ -235,7 +279,7 @@ Closing the window while a command is running cancels it, waits for the worker t
 
 ## 9. Testing and Validation
 
-CRR includes an automated test runner (`bin\test_runner.exe`) containing **70 test assertions** across 16 test suites. The runner links the same `libcrr.a` used by the CLI and drives real child processes, so timings, exit codes, Job Object counts, and pipe behavior are genuine measurements rather than mocks. The process exits 0 when every assertion passes and 1 otherwise.
+CRR includes an automated test runner (`bin\test_runner.exe`) containing **89 test assertions** across 17 test suites. The runner links the same `libcrr.a` used by the CLI and drives real child processes, so timings, exit codes, Job Object counts, and pipe behavior are genuine measurements rather than mocks. The process exits 0 when every assertion passes and 1 otherwise.
 
 To run the complete test suite:
 ```cmd
@@ -249,7 +293,7 @@ mingw32-make test
 Expected last lines:
 ```
 ====================================================================
- TEST SUMMARY: Total: 70 | Passed: 70 | Failed: 0
+ TEST SUMMARY: Total: 89 | Passed: 89 | Failed: 0
 ====================================================================
 ```
 
@@ -257,19 +301,20 @@ Expected last lines:
 1. **Options Initialization** (5): confirms zero-configuration defaults (no timeout, 1 repeat, tracking on, capture off).
 2. **Byte & Time Formatting** (7): validates scale transitions (B, KiB, MiB, GiB) and duration formatting (ms, s, m).
 3. **Statistical Math** (6): validates mean, min, max, and Bessel-corrected sample standard deviation against ground truth.
-4. **JSON & CSV Serialization** (6): verifies valid schema generation, headers, and aggregate/per-run rows.
-5. **Serializer Escaping** (8): verifies JSON escaping of Windows backslashes/quotes and RFC 4180 quote doubling in CSV.
-6. **Error Handling & Validation** (8): NULL/empty commands, undersized buffers, unwritable output paths, malformed and non-finite timeout values, and a present CLI binary.
-7. **Exit Code Propagation** (2): verifies accurate reporting of both exit 0 and non-zero exit codes (e.g. exit 42).
-8. **Wall-Clock Accuracy** (3): verifies timer duration under thread sleep workloads with near-zero CPU.
-9. **CPU Time & Utilization** (2): verifies CPU burn load matches user CPU time and utilization calculations.
-10. **Max RSS Measurement** (2): verifies that a 25 MiB commit produces $\ge 20\text{ MiB}$ peak working set and page faults.
-11. **Timeout Enforcement** (3): verifies automatic termination of runaway processes upon reaching the timeout limit.
-12. **Output Capture** (2): verifies complete stdout interception without loss.
-13. **Pipe Drain Without Output Sink** (3): verifies that capture enabled with no output sink (the benchmark path) does not deadlock on a 200 KB stdout flood.
-14. **Detached Descendant Holding stdout** (2): verifies that a command which exits while a background child still holds the pipe returns promptly instead of waiting for that orphan.
-15. **Missing Command Classification** (6): verifies that an unresolvable name is a launch failure rather than a successful `cmd.exe` run that exits 1, while a real command exiting 42 and a shell built-in still succeed.
-16. **Child Process Tree Tracking** (5): verifies multi-process Job Object accounting across parent and child tasks, including job-wide page-fault and I/O write totals.
+4. **EMA, Z-Score & Threshold Analysis** (19): verifies smoothing values, anomaly flags, threshold equality, and invalid/degenerate inputs.
+5. **JSON & CSV Serialization** (6): verifies valid schema generation, headers, and aggregate/per-run rows.
+6. **Serializer Escaping** (8): verifies JSON escaping of Windows backslashes/quotes and RFC 4180 quote doubling in CSV.
+7. **Error Handling & Validation** (8): NULL/empty commands, undersized buffers, unwritable output paths, malformed and non-finite timeout values, and a present CLI binary.
+8. **Exit Code Propagation** (2): verifies accurate reporting of both exit 0 and non-zero exit codes (e.g. exit 42).
+9. **Wall-Clock Accuracy** (3): verifies timer duration under thread sleep workloads with near-zero CPU.
+10. **CPU Time & Utilization** (2): verifies CPU burn load matches user CPU time and utilization calculations.
+11. **Max RSS Measurement** (2): verifies that a 25 MiB commit produces $\ge 20\text{ MiB}$ peak working set and page faults.
+12. **Timeout Enforcement** (3): verifies automatic termination of runaway processes upon reaching the timeout limit.
+13. **Output Capture** (2): verifies complete stdout interception without loss.
+14. **Pipe Drain Without Output Sink** (3): verifies that capture enabled with no output sink (the benchmark path) does not deadlock on a 200 KB stdout flood.
+15. **Detached Descendant Holding stdout** (2): verifies that a command which exits while a background child still holds the pipe returns promptly instead of waiting for that orphan.
+16. **Missing Command Classification** (6): verifies that an unresolvable name is a launch failure rather than a successful `cmd.exe` run that exits 1, while a real command exiting 42 and a shell built-in still succeed.
+17. **Child Process Tree Tracking** (5): verifies multi-process Job Object accounting across parent and child tasks, including job-wide page-fault and I/O write totals.
 
 ### GUI Evidence
 `tools\capture_gui.ps1` drives the real GUI (preset → Run → wait for completion) and saves PNGs via `PrintWindow`:

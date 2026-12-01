@@ -1,6 +1,7 @@
 /**
  * @file crr.h
  * @brief Core data structures, enumeration types, and public API definitions.
+ * @responsibility Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
  *
  * This header defines the primary data transfer structures used throughout CRR:
  * - Execution status codes (crr_status_t)

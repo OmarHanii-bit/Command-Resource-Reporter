@@ -1,6 +1,7 @@
 /**
  * @file crr_stats.h
  * @brief Statistical analysis engine for multi-run benchmark evaluations.
+ * @responsibility Mariam Yasser Abobakr (692400268) - Timer & Benchmark Statistics.
  *
  * This header defines data structures and functions for computing descriptive
  * statistics across multiple executions of the same command. It enables rigorous
@@ -61,6 +62,54 @@ typedef struct {
  * @param summary  Output pointer where statistical metrics will be stored
  */
 void crr_compute_stats(const crr_metrics_t *runs, size_t count, crr_stats_summary_t *summary);
+
+/**
+ * @brief Computes an exponential moving average over an ordered numeric series.
+ *
+ * The first output equals the first observation; each later output is
+ * alpha * current + (1 - alpha) * previous. Uses O(n) time and O(1) internal
+ * memory; input and output buffers must each contain count elements.
+ *
+ * @param values Input observations
+ * @param count Number of observations
+ * @param alpha Smoothing factor in [0, 1]
+ * @param output Destination for the smoothed series
+ * @return 0 on success, -1 for invalid arguments or non-finite observations
+ */
+int crr_compute_ema(const double *values, size_t count, double alpha, double *output);
+
+/**
+ * @brief Marks observations whose absolute sample Z-score meets the cutoff.
+ *
+ * Uses the sample standard deviation (n - 1). For fewer than two observations
+ * or a constant series, all scores and outlier flags are zero/false.
+ *
+ * @param values Input observations
+ * @param count Number of observations
+ * @param cutoff Positive absolute Z-score cutoff
+ * @param z_scores Destination for signed Z-scores
+ * @param outliers Destination for outlier flags
+ * @return 0 on success, -1 for invalid arguments or non-finite observations
+ */
+int crr_detect_zscore_outliers(const double *values,
+                               size_t count,
+                               double cutoff,
+                               double *z_scores,
+                               bool *outliers);
+
+/**
+ * @brief Marks observations greater than or equal to an absolute threshold.
+ *
+ * @param values Input observations
+ * @param count Number of observations
+ * @param threshold Numeric threshold
+ * @param detected Destination for threshold-crossing flags
+ * @return 0 on success, -1 for invalid arguments or non-finite observations
+ */
+int crr_detect_threshold(const double *values,
+                         size_t count,
+                         double threshold,
+                         bool *detected);
 
 #ifdef __cplusplus
 }

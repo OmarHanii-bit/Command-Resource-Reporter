@@ -1,6 +1,8 @@
 /**
  * @file child_spawner.c
  * @brief Multi-process workload spawner for process tree verification.
+ * @responsibility Ahmed Mohamed Ahmed (692400377) - Job Objects & Tree Accounting;
+ *                 Basmala Darwish (692400400) - Test Harness & Workloads.
  *
  * Systems Testing Purpose:
  * Spawns multiple independent child processes (cpu_burn and mem_burn).

@@ -65,8 +65,8 @@ ifeq ($(PLATFORM),Windows)
 build/resource.o: src/gui/resource.rc src/gui/app.manifest
 	$(WINDRES) -i src/gui/resource.rc -o $@
 
-$(GUI_TARGET): src/gui/gui_main.c build/resource.o $(STATIC_LIB)
-	$(CC) $(CFLAGS) src/gui/gui_main.c build/resource.o $(STATIC_LIB) $(GUI_LIBS) -o $@
+$(GUI_TARGET): src/gui/gui_main.c src/gui/chart.c src/gui/chart.h include/crr_stats.h build/resource.o $(STATIC_LIB)
+	$(CC) $(CFLAGS) src/gui/gui_main.c src/gui/chart.c build/resource.o $(STATIC_LIB) $(GUI_LIBS) -o $@
 else
 $(GUI_TARGET):
 	@echo "GUI is Windows-native Win32; skipping on $(PLATFORM)"

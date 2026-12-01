@@ -11,9 +11,11 @@
 
     Output files (default docs\screenshots\):
       01_gui_idle.png       - control panel before any run
-      02_gui_results.png    - single 250 ms CPU workload executed
-      03_gui_benchmark.png  - 3-run benchmark with mean/std-dev rows
+      02_gui_results.png    - single-run graph, report, and metrics
+      03_gui_benchmark.png  - 3-run graph, report, and mean/std-dev rows
       04_gui_launch_failure.png - nonexistent command reported as FAILED
+      05_gui_live_chart.png - live CPU/EMA, RSS, self gauges, and report
+      06_gui_benchmark_chart.png - expanded time, CPU, RSS, EMA and alert plots
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture_gui.ps1
@@ -88,6 +90,7 @@ $script:IDC_STATUS     = 1012
 $script:IDC_PRESET_CPU = 1013
 $script:IDC_LIST       = 1020
 $script:IDC_CMD        = 1001
+$script:IDC_CHART      = 1022
 
 function Get-StatusText([IntPtr]$hwnd) {
     $label = [CrrWin32]::GetDlgItem($hwnd, $script:IDC_STATUS)
@@ -140,6 +143,13 @@ function Wait-ForStatus([IntPtr]$hwnd, [string]$needle, [int]$timeoutSec) {
     throw "Timed out waiting for status containing '$needle' (last: '$(Get-StatusText $hwnd)')"
 }
 
+function Toggle-Chart([IntPtr]$hwnd) {
+    [void][CrrWin32]::SendMessage(
+        [CrrWin32]::GetDlgItem($hwnd, $script:IDC_CHART),
+        $script:BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 250
+}
+
 $exePath = [System.IO.Path]::GetFullPath($Exe)
 $outPath = [System.IO.Path]::GetFullPath($OutDir)
 if (-not (Test-Path $exePath)) { throw "GUI executable not found: $exePath" }
@@ -154,10 +164,14 @@ try {
 
     Save-WindowShot $hwnd (Join-Path $outPath '01_gui_idle.png')
 
-    # Single run: CPU preset (250 ms) -> Run
+    # Capture during a longer CPU run so the live graph has time-series data.
     [void][CrrWin32]::SendMessage([CrrWin32]::GetDlgItem($hwnd, $script:IDC_PRESET_CPU), $script:BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
-    Start-Sleep -Milliseconds 250
+    [void][CrrWin32]::SendMessageStr([CrrWin32]::GetDlgItem($hwnd, $script:IDC_CMD), $script:WM_SETTEXT, [IntPtr]::Zero, ((Join-Path (Split-Path $exePath) 'cpu_burn.exe') + ' 3000'))
     [void][CrrWin32]::SendMessage([CrrWin32]::GetDlgItem($hwnd, $script:IDC_BTN_RUN), $script:BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+    $status = Wait-ForStatus $hwnd 'Status: Live target' 10
+    Write-Host "live chart: $status"
+    Start-Sleep -Milliseconds 250
+    Save-WindowShot $hwnd (Join-Path $outPath '05_gui_live_chart.png')
     $status = Wait-ForStatus $hwnd 'Status: Completed' 30
     Write-Host "single run: $status"
     Start-Sleep -Milliseconds 400
@@ -172,6 +186,9 @@ try {
     Write-Host "benchmark: $status"
     Start-Sleep -Milliseconds 400
     Save-WindowShot $hwnd (Join-Path $outPath '03_gui_benchmark.png')
+    Toggle-Chart $hwnd
+    Save-WindowShot $hwnd (Join-Path $outPath '06_gui_benchmark_chart.png')
+    Toggle-Chart $hwnd
 
     # Launch failure: an unresolvable command must report FAILED, not SUCCESS (Exit 1)
     [void][CrrWin32]::SendMessageStr([CrrWin32]::GetDlgItem($hwnd, $script:IDC_REPEAT), $script:WM_SETTEXT, [IntPtr]::Zero, '1')

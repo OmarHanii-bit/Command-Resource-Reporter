@@ -1,0 +1,572 @@
+/**
+ * @file chart.c
+ * @brief GDI charts for live monitoring and completed CRR benchmarks.
+ * @responsibility MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
+ */
+
+#include "chart.h"
+#include "crr_stats.h"
+
+#include <windows.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define WM_CRR_CHART_RESET        (WM_APP + 71)
+#define WM_CRR_CHART_ADD_SAMPLE   (WM_APP + 72)
+#define WM_CRR_CHART_SET_RUNS     (WM_APP + 73)
+#define CHART_EMA_ALPHA           0.30
+#define CHART_ZSCORE_CUTOFF       2.0
+#define CHART_SELF_CPU_LIMIT_PCT  5.0
+#define CHART_SELF_RSS_LIMIT_MIB  128.0
+#define BYTES_PER_MIB             1048576.0
+
+typedef struct {
+    const crr_metrics_t *runs;
+    size_t count;
+} chart_runs_request_t;
+
+typedef struct {
+    crr_chart_live_sample_t live[CRR_CHART_LIVE_CAPACITY];
+    size_t live_count;
+    size_t live_next;
+    bool benchmark_mode;
+    size_t run_count;
+    double *wall_times;
+    double *ema;
+    double *z_scores;
+    double *cpu_utilization;
+    double *rss_mib;
+    bool *outliers;
+    bool *threshold_hits;
+    double mean_threshold;
+    crr_chart_live_sample_t last_live;
+    DWORD last_redraw_ms;
+} chart_state_t;
+
+static void free_benchmark_data(chart_state_t *state) {
+    if (!state) return;
+    free(state->wall_times);
+    free(state->ema);
+    free(state->z_scores);
+    free(state->cpu_utilization);
+    free(state->rss_mib);
+    free(state->outliers);
+    free(state->threshold_hits);
+    state->wall_times = NULL;
+    state->ema = NULL;
+    state->z_scores = NULL;
+    state->cpu_utilization = NULL;
+    state->rss_mib = NULL;
+    state->outliers = NULL;
+    state->threshold_hits = NULL;
+    state->run_count = 0;
+    state->mean_threshold = 0.0;
+    state->benchmark_mode = false;
+}
+
+static bool prepare_benchmark_data(chart_state_t *state,
+                                   const crr_metrics_t *runs,
+                                   size_t count) {
+    if (!state || !runs || count < 2 ||
+        count > SIZE_MAX / sizeof(crr_metrics_t) ||
+        count > SIZE_MAX / sizeof(double)) {
+        return false;
+    }
+
+    double *wall_times = (double*)malloc(count * sizeof(*wall_times));
+    double *ema = (double*)malloc(count * sizeof(*ema));
+    double *z_scores = (double*)malloc(count * sizeof(*z_scores));
+    double *cpu_utilization = (double*)malloc(count * sizeof(*cpu_utilization));
+    double *rss_mib = (double*)malloc(count * sizeof(*rss_mib));
+    bool *outliers = (bool*)malloc(count * sizeof(*outliers));
+    bool *threshold_hits = (bool*)malloc(count * sizeof(*threshold_hits));
+    if (!wall_times || !ema || !z_scores || !cpu_utilization || !rss_mib ||
+        !outliers || !threshold_hits) {
+        free(wall_times);
+        free(ema);
+        free(z_scores);
+        free(cpu_utilization);
+        free(rss_mib);
+        free(outliers);
+        free(threshold_hits);
+        return false;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        wall_times[i] = runs[i].wall_time_sec;
+        cpu_utilization[i] = runs[i].cpu_utilization_pct;
+        rss_mib[i] = (double)runs[i].max_rss_bytes / BYTES_PER_MIB;
+    }
+
+    crr_stats_summary_t summary;
+    crr_compute_stats(runs, count, &summary);
+    if (crr_compute_ema(wall_times, count, CHART_EMA_ALPHA, ema) != 0 ||
+        crr_detect_zscore_outliers(wall_times, count, CHART_ZSCORE_CUTOFF,
+                                   z_scores, outliers) != 0 ||
+        crr_detect_threshold(wall_times, count, summary.wall_time.mean,
+                             threshold_hits) != 0) {
+        free(wall_times);
+        free(ema);
+        free(z_scores);
+        free(cpu_utilization);
+        free(rss_mib);
+        free(outliers);
+        free(threshold_hits);
+        return false;
+    }
+
+    free_benchmark_data(state);
+    state->run_count = count;
+    state->wall_times = wall_times;
+    state->ema = ema;
+    state->z_scores = z_scores;
+    state->cpu_utilization = cpu_utilization;
+    state->rss_mib = rss_mib;
+    state->outliers = outliers;
+    state->threshold_hits = threshold_hits;
+    state->mean_threshold = summary.wall_time.mean;
+    state->benchmark_mode = true;
+    return true;
+}
+
+static void draw_text(HDC dc, int x, int y, const char *text, COLORREF color) {
+    SetTextColor(dc, color);
+    TextOutA(dc, x, y, text, (int)strlen(text));
+}
+
+static int plot_x(RECT plot, size_t index, size_t count) {
+    int width = plot.right - plot.left;
+    if (count < 2 || width <= 0) return plot.left + width / 2;
+    return plot.left + (int)(((double)index / (double)(count - 1)) * width + 0.5);
+}
+
+static int plot_y(RECT plot, double value, double min_value, double max_value) {
+    int height = plot.bottom - plot.top;
+    double span = max_value - min_value;
+    if (height <= 0 || span <= 0.0) return plot.bottom;
+    double fraction = (value - min_value) / span;
+    if (fraction < 0.0) fraction = 0.0;
+    if (fraction > 1.0) fraction = 1.0;
+    return plot.bottom - (int)(fraction * height + 0.5);
+}
+
+static void draw_series(HDC dc, RECT plot, const double *values, size_t count,
+                        double min_value, double max_value, COLORREF color,
+                        int width, bool draw_points) {
+    if (!values || count == 0) return;
+    HPEN pen = CreatePen(PS_SOLID, width, color);
+    if (!pen) return;
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    HBRUSH point_brush = draw_points && count <= 12
+        ? CreateSolidBrush(color) : NULL;
+    bool have_previous = false;
+    POINT previous = {0, 0};
+    for (size_t i = 0; i < count; ++i) {
+        if (!isfinite(values[i])) {
+            have_previous = false;
+            continue;
+        }
+        POINT current = { plot_x(plot, i, count),
+                          plot_y(plot, values[i], min_value, max_value) };
+        if (have_previous) {
+            MoveToEx(dc, previous.x, previous.y, NULL);
+            LineTo(dc, current.x, current.y);
+        }
+        if (point_brush) {
+            HGDIOBJ old_brush = SelectObject(dc, point_brush);
+            Ellipse(dc, current.x - 3, current.y - 3,
+                    current.x + 4, current.y + 4);
+            SelectObject(dc, old_brush);
+        }
+        previous = current;
+        have_previous = true;
+    }
+    if (point_brush) DeleteObject(point_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
+}
+
+static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
+                      const double *values, const double *secondary,
+                      const double *z_scores,
+                      const bool *outliers, const bool *threshold_hits,
+                      size_t count, double threshold, bool show_threshold,
+                      COLORREF primary_color) {
+    int area_height = area.bottom - area.top;
+    if (count == 0 || area.right - area.left < 140 || area_height < 38) return;
+    bool compact = area_height < 70;
+
+    char label[64];
+    draw_text(dc, area.left + 5, area.top, title, RGB(31, 41, 55));
+    RECT plot = compact
+        ? (RECT){ area.left + 5, area.top + 16, area.right - 10, area.bottom - 3 }
+        : (RECT){ area.left + 43, area.top + 25, area.right - 10, area.bottom - 23 };
+    if (plot.bottom <= plot.top) return;
+
+    double min_value = values[0];
+    double max_value = values[0];
+    for (size_t i = 0; i < count; ++i) {
+        if (values[i] < min_value) min_value = values[i];
+        if (values[i] > max_value) max_value = values[i];
+        if (secondary) {
+            if (secondary[i] < min_value) min_value = secondary[i];
+            if (secondary[i] > max_value) max_value = secondary[i];
+        }
+    }
+    if (show_threshold) {
+        if (threshold < min_value) min_value = threshold;
+        if (threshold > max_value) max_value = threshold;
+    }
+    double padding = (max_value - min_value) * 0.10;
+    if (padding < 0.01) padding = (fabs(max_value) + 1.0) * 0.05;
+    min_value -= padding;
+    max_value += padding;
+
+    HPEN grid_pen = CreatePen(PS_SOLID, 1, RGB(225, 229, 235));
+    HPEN axis_pen = CreatePen(PS_SOLID, 1, RGB(100, 116, 139));
+    if (!grid_pen || !axis_pen) {
+        if (grid_pen) DeleteObject(grid_pen);
+        if (axis_pen) DeleteObject(axis_pen);
+        return;
+    }
+    HGDIOBJ old_pen = SelectObject(dc, grid_pen);
+    if (compact) {
+        MoveToEx(dc, plot.left, plot.bottom, NULL);
+        LineTo(dc, plot.right, plot.bottom);
+    } else {
+        for (int tick = 0; tick <= 3; ++tick) {
+            int y = plot.bottom - (int)(((double)tick / 3.0) *
+                                        (plot.bottom - plot.top) + 0.5);
+            MoveToEx(dc, plot.left, y, NULL);
+            LineTo(dc, plot.right, y);
+            double value = min_value + ((double)tick / 3.0) * (max_value - min_value);
+            if (strcmp(unit, "%") == 0) {
+                snprintf(label, sizeof(label), "%.0f%%", value);
+            } else if (strcmp(unit, "MiB") == 0) {
+                snprintf(label, sizeof(label), "%.1f", value);
+            } else {
+                snprintf(label, sizeof(label), "%.3f", value);
+            }
+            SetTextColor(dc, RGB(75, 85, 99));
+            TextOutA(dc, area.left + 1, y - 7, label, (int)strlen(label));
+        }
+    }
+    SelectObject(dc, axis_pen);
+    if (!compact) {
+        MoveToEx(dc, plot.left, plot.top, NULL);
+        LineTo(dc, plot.left, plot.bottom);
+        LineTo(dc, plot.right, plot.bottom);
+    }
+    SelectObject(dc, old_pen);
+    DeleteObject(grid_pen);
+    DeleteObject(axis_pen);
+
+    draw_series(dc, plot, values, count, min_value, max_value,
+                primary_color, 2, true);
+    if (secondary) {
+        draw_series(dc, plot, secondary, count, min_value, max_value,
+                    RGB(234, 88, 12), 2, false);
+    }
+
+    if (show_threshold) {
+        HPEN threshold_pen = CreatePen(PS_DASH, 1, RGB(71, 85, 105));
+        if (threshold_pen) {
+            old_pen = SelectObject(dc, threshold_pen);
+            int y = plot_y(plot, threshold, min_value, max_value);
+            MoveToEx(dc, plot.left, y, NULL);
+            LineTo(dc, plot.right, y);
+            SelectObject(dc, old_pen);
+            DeleteObject(threshold_pen);
+        }
+    }
+
+    if (outliers || threshold_hits) {
+        for (size_t i = 0; i < count; ++i) {
+            bool is_outlier = outliers && outliers[i];
+            bool is_threshold_hit = threshold_hits && threshold_hits[i];
+            if (!is_outlier && !is_threshold_hit) continue;
+            int x = plot_x(plot, i, count);
+            int y = plot_y(plot, values[i], min_value, max_value);
+            HBRUSH brush = CreateSolidBrush(is_outlier ? RGB(220, 38, 38)
+                                                       : RGB(124, 58, 237));
+            HPEN marker_pen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+            if (brush && marker_pen) {
+                HGDIOBJ old_brush = SelectObject(dc, brush);
+                old_pen = SelectObject(dc, marker_pen);
+                if (is_outlier) {
+                    Ellipse(dc, x - 4, y - 4, x + 5, y + 5);
+                } else {
+                    Rectangle(dc, x - 3, y - 3, x + 4, y + 4);
+                }
+                SelectObject(dc, old_pen);
+                SelectObject(dc, old_brush);
+            }
+            if (brush) DeleteObject(brush);
+            if (marker_pen) DeleteObject(marker_pen);
+            if (is_outlier && z_scores && !compact) {
+                char z_label[24];
+                snprintf(z_label, sizeof(z_label), "z=%.1f", z_scores[i]);
+                draw_text(dc, x + 5, y - 8, z_label, RGB(185, 28, 28));
+            }
+        }
+    }
+
+    if (count > 1 && !compact) {
+        snprintf(label, sizeof(label), "1");
+        draw_text(dc, plot.left, plot.bottom + 2, label, RGB(75, 85, 99));
+        snprintf(label, sizeof(label), "%zu", count);
+        SIZE text_size;
+        GetTextExtentPoint32A(dc, label, (int)strlen(label), &text_size);
+        draw_text(dc, plot.right - text_size.cx, plot.bottom + 2, label, RGB(75, 85, 99));
+    }
+}
+
+static void draw_gauge(HDC dc, int x, int y, int width, const char *label,
+                       double value, double limit, double scale, const char *unit) {
+    char text[128];
+    if (strcmp(unit, "%") == 0) {
+        snprintf(text, sizeof(text), "%s %.1f%% (limit %.0f%%)",
+                 label, value, limit);
+    } else {
+        snprintf(text, sizeof(text), "%s %.1f %s (limit %.0f)",
+                 label, value, unit, limit);
+    }
+    draw_text(dc, x, y, text,
+              value > limit ? RGB(185, 28, 28) : RGB(31, 41, 55));
+
+    RECT bar = { x, y + 16, x + width, y + 27 };
+    HBRUSH background = CreateSolidBrush(RGB(226, 232, 240));
+    if (background) {
+        FillRect(dc, &bar, background);
+        DeleteObject(background);
+    }
+    if (scale <= 0.0) scale = 1.0;
+    double fraction = value / scale;
+    if (fraction < 0.0) fraction = 0.0;
+    if (fraction > 1.0) fraction = 1.0;
+    RECT fill = bar;
+    fill.right = fill.left + (int)(fraction * (bar.right - bar.left));
+    HBRUSH fill_brush = CreateSolidBrush(value > limit
+                                        ? RGB(220, 38, 38) : RGB(37, 99, 235));
+    if (fill_brush) {
+        FillRect(dc, &fill, fill_brush);
+        DeleteObject(fill_brush);
+    }
+    int limit_x = bar.left + (int)((limit / scale) * (bar.right - bar.left));
+    HPEN limit_pen = CreatePen(PS_SOLID, 2, RGB(15, 23, 42));
+    if (limit_pen) {
+        HGDIOBJ old_pen = SelectObject(dc, limit_pen);
+        MoveToEx(dc, limit_x, bar.top - 2, NULL);
+        LineTo(dc, limit_x, bar.bottom + 2);
+        SelectObject(dc, old_pen);
+        DeleteObject(limit_pen);
+    }
+}
+
+static void draw_self_dashboard(HDC dc, RECT client,
+                                const crr_chart_live_sample_t *sample) {
+    int top = client.bottom - 75;
+    HPEN separator = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+    if (separator) {
+        HGDIOBJ old_pen = SelectObject(dc, separator);
+        MoveToEx(dc, 10, top, NULL);
+        LineTo(dc, client.right - 10, top);
+        SelectObject(dc, old_pen);
+        DeleteObject(separator);
+    }
+    draw_text(dc, 10, top + 5, "CRR self-performance", RGB(31, 41, 55));
+    if (!sample || !sample->crr_sample_valid) {
+        draw_text(dc, 10, top + 24, "CRR CPU/RSS sample unavailable", RGB(185, 28, 28));
+        return;
+    }
+
+    int width = (client.right - 35) / 2;
+    double cpu_scale = sample->crr_cpu_pct > 10.0
+        ? sample->crr_cpu_pct * 1.15 : 10.0;
+    double rss_mib = (double)sample->crr_rss_bytes / BYTES_PER_MIB;
+    double rss_scale = rss_mib > CHART_SELF_RSS_LIMIT_MIB
+        ? rss_mib * 1.15 : CHART_SELF_RSS_LIMIT_MIB;
+    draw_gauge(dc, 10, top + 24, width, "CPU", sample->crr_cpu_pct,
+               CHART_SELF_CPU_LIMIT_PCT, cpu_scale, "%");
+    draw_gauge(dc, 20 + width, top + 24, width, "RSS", rss_mib,
+               CHART_SELF_RSS_LIMIT_MIB, rss_scale, "MiB");
+}
+
+static void draw_chart(HWND hwnd, chart_state_t *state) {
+    PAINTSTRUCT paint;
+    HDC dc = BeginPaint(hwnd, &paint);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    HBRUSH background = CreateSolidBrush(RGB(255, 255, 255));
+    if (background) {
+        FillRect(dc, &client, background);
+        DeleteObject(background);
+    }
+    SetBkMode(dc, TRANSPARENT);
+
+    if (!state) {
+        draw_text(dc, 10, 10, "Chart data unavailable", RGB(185, 28, 28));
+        EndPaint(hwnd, &paint);
+        return;
+    }
+
+    if (state->benchmark_mode && state->run_count > 1) {
+        char heading[128];
+        snprintf(heading, sizeof(heading),
+                 "Benchmark n=%zu: red=Z outlier, purple=mean hit",
+                 state->run_count);
+        draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
+
+        int plot_top = 25;
+        int plot_bottom = client.bottom - 78;
+        int panel_height = (plot_bottom - plot_top) / 3;
+        RECT panel = { 5, plot_top, client.right - 5, plot_top + panel_height };
+        draw_plot(dc, panel, "Wall time (s): measured, EMA, mean limit", "s",
+                  state->wall_times, state->ema, state->z_scores, state->outliers,
+                  state->threshold_hits, state->run_count,
+                  state->mean_threshold, true, RGB(37, 99, 235));
+        panel.top += panel_height;
+        panel.bottom += panel_height;
+
+        draw_plot(dc, panel, "CPU utilization (%)", "%", state->cpu_utilization,
+                  NULL, NULL, NULL, NULL, state->run_count, 0.0, false,
+                  RGB(22, 163, 74));
+        panel.top += panel_height;
+        panel.bottom += panel_height;
+        draw_plot(dc, panel, "Peak RSS (MiB)", "MiB", state->rss_mib, NULL,
+                  NULL, NULL, NULL, state->run_count, 0.0, false,
+                  RGB(124, 58, 237));
+        draw_self_dashboard(dc, client, &state->last_live);
+    } else {
+        char heading[128];
+        snprintf(heading, sizeof(heading), "Live target: CPU raw/EMA + RSS");
+        draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
+
+        double cpu[CRR_CHART_LIVE_CAPACITY];
+        double ema[CRR_CHART_LIVE_CAPACITY];
+        double rss[CRR_CHART_LIVE_CAPACITY];
+        size_t count = state->live_count;
+        size_t first = state->live_count == CRR_CHART_LIVE_CAPACITY
+            ? state->live_next : 0;
+        for (size_t i = 0; i < count; ++i) {
+            size_t index = (first + i) % CRR_CHART_LIVE_CAPACITY;
+            cpu[i] = state->live[index].target_cpu_pct;
+            ema[i] = state->live[index].target_cpu_ema_pct;
+            rss[i] = (double)state->live[index].target_rss_bytes / BYTES_PER_MIB;
+        }
+
+        int plot_top = 25;
+        int plot_bottom = client.bottom - 78;
+        int panel_height = (plot_bottom - plot_top) / 2;
+        RECT panel = { 5, plot_top, client.right - 5, plot_top + panel_height };
+        draw_plot(dc, panel, "Target CPU (%) - raw and EMA", "%",
+                  cpu, ema, NULL, NULL, NULL, count, 0.0, false,
+                  RGB(37, 99, 235));
+        panel.top += panel_height;
+        panel.bottom += panel_height;
+        draw_plot(dc, panel, "Target current RSS (MiB)", "MiB",
+                  rss, NULL, NULL, NULL, NULL, count, 0.0, false,
+                  RGB(22, 163, 74));
+        draw_self_dashboard(dc, client, &state->last_live);
+    }
+    EndPaint(hwnd, &paint);
+}
+
+static LRESULT CALLBACK chart_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    chart_state_t *state = (chart_state_t*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    switch (msg) {
+        case WM_NCCREATE: {
+            chart_state_t *created = (chart_state_t*)calloc(1, sizeof(*created));
+            if (!created) return FALSE;
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)created);
+            return TRUE;
+        }
+        case WM_CRR_CHART_RESET:
+            if (state) {
+                free_benchmark_data(state);
+                state->live_count = 0;
+                state->live_next = 0;
+                state->last_redraw_ms = 0;
+                memset(&state->last_live, 0, sizeof(state->last_live));
+                InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+        case WM_CRR_CHART_ADD_SAMPLE:
+            if (state && (const crr_chart_live_sample_t*)lParam) {
+                const crr_chart_live_sample_t *sample =
+                    (const crr_chart_live_sample_t*)lParam;
+                state->live[state->live_next] = *sample;
+                state->last_live = *sample;
+                state->live_next = (state->live_next + 1) % CRR_CHART_LIVE_CAPACITY;
+                if (state->live_count < CRR_CHART_LIVE_CAPACITY) state->live_count++;
+                DWORD now = GetTickCount();
+                if ((DWORD)(now - state->last_redraw_ms) >= 250) {
+                    state->last_redraw_ms = now;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            return 0;
+        case WM_CRR_CHART_SET_RUNS:
+            if (!state || !lParam) return FALSE;
+            {
+                const chart_runs_request_t *request =
+                    (const chart_runs_request_t*)lParam;
+                bool result = prepare_benchmark_data(state, request->runs, request->count);
+                if (result) InvalidateRect(hwnd, NULL, TRUE);
+                return result ? TRUE : FALSE;
+            }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            draw_chart(hwnd, state);
+            return 0;
+        case WM_NCDESTROY:
+            if (state) {
+                free_benchmark_data(state);
+                free(state);
+            }
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, 0);
+            return DefWindowProcA(hwnd, msg, wParam, lParam);
+        default:
+            return DefWindowProcA(hwnd, msg, wParam, lParam);
+    }
+}
+
+bool crr_chart_register_class(HINSTANCE instance) {
+    WNDCLASSEXA wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = chart_wnd_proc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = CRR_CHART_CLASS_NAME;
+    if (RegisterClassExA(&wc)) return true;
+    return GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+HWND crr_chart_create(HWND parent, HINSTANCE instance, int control_id,
+                      int x, int y, int width, int height) {
+    return CreateWindowExA(WS_EX_CLIENTEDGE, CRR_CHART_CLASS_NAME, "",
+                           WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                           x, y, width, height, parent,
+                           (HMENU)(INT_PTR)control_id, instance, NULL);
+}
+
+void crr_chart_reset_live(HWND chart) {
+    if (chart && IsWindow(chart)) SendMessageA(chart, WM_CRR_CHART_RESET, 0, 0);
+}
+
+bool crr_chart_add_live_sample(HWND chart, const crr_chart_live_sample_t *sample) {
+    if (!chart || !IsWindow(chart) || !sample) return false;
+    SendMessageA(chart, WM_CRR_CHART_ADD_SAMPLE, 0, (LPARAM)sample);
+    return true;
+}
+
+bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count) {
+    if (!chart || !IsWindow(chart) || !runs || count < 2) return false;
+    chart_runs_request_t request = { runs, count };
+    return SendMessageA(chart, WM_CRR_CHART_SET_RUNS, 0, (LPARAM)&request) != FALSE;
+}

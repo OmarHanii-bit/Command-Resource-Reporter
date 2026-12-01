@@ -60,9 +60,10 @@ The ownership tags at the start of source files map these responsibilities to th
 - **Benchmark / Repeat Mode**: Supports running benchmarks $N$ times (`--repeat <N>`) and calculating full descriptive statistics: minimum, maximum, sample mean, and standard deviation ($\sigma$).
 - **Benchmark Time-Series Analysis**: Optional `--analyze` processing applies EMA smoothing, Z-score outlier detection, and a wall-time threshold to repeated measurements.
 - **Low-Memory Statistics**: Benchmark summary computation reads metrics directly from run records instead of allocating nine temporary arrays.
-- **Live Performance Dashboard**: The GUI refreshes target CPU utilization and current working set while a command runs, marking CPU above 80% or RSS above 512 MiB as high.
+- **Live Performance Dashboard**: The GUI plots the latest 120 target CPU samples with an EMA overlay and current RSS history, while its status line marks CPU above 80% or RSS above 512 MiB as high.
+- **Benchmark Lab Charts**: Repeated GUI runs plot wall time with EMA, the batch-mean threshold, Z-score outlier markers, CPU utilization, and peak RSS.
 - **Benchmark Lab Resource Checks**: Optional CLI limits emit live CPU/RSS alerts when crossed and flag completed runs at or above the configured threshold.
-- **CRR Self-Performance Dashboard**: The CLI reports its own CPU utilization and peak RSS after each run and warns above configurable defaults (5% CPU, 128 MiB RSS).
+- **CRR Self-Performance Dashboard**: The GUI reports live CRR CPU/current RSS and plots threshold gauges; the CLI reports CPU/peak RSS after each run. Both use 5% CPU and 128 MiB RSS warning defaults.
 - **Multi-Format Serialization**: Emits cleanly formatted ASCII tables, RFC 8259-compliant JSON (`--format json`), or RFC 4180-compliant CSV (`--format csv`).
 - **Native Dual Interface**: Includes both a robust command-line interface (`crr.exe`) and an interactive graphical control panel (`crr_gui.exe`) built with pure Win32 API and common controls.
 
@@ -132,6 +133,8 @@ Command Resource Reporter/
 │   │   └── crr_stats.c             # Statistical variance/stddev algorithms
 │   └── gui/
 │       ├── gui_main.c              # Pure Win32 graphical dashboard in C
+│       ├── chart.c                 # Embedded GDI live and benchmark charts
+│       ├── chart.h                 # Chart control API and fixed-size live history
 │       ├── resource.rc             # Windows resource file
 │       └── app.manifest            # ComCtl32 v6 visual styles & DPI awareness
 ├── tests/
@@ -288,11 +291,12 @@ The regular report remains separate: human output still shows its usual aggregat
 
 | Component | Purpose and output | Default warning behavior |
 | :--- | :--- | :--- |
-| **Performance Dashboard (GUI, live)** | During execution the status bar refreshes about every 25 ms with elapsed time, CPU utilization over the latest polling interval, and the target process's current working set. The first CPU sample covers elapsed time since launch. When Job Object tracking is enabled, live CPU includes the process tree; the current RSS reading is for the root process. | Shows `HIGH` when CPU is **above 80% of one core** or root RSS is **above 512 MiB**. These GUI defaults are fixed; CLI resource limits configure CLI alerts and do not change the GUI. CPU may exceed 100% when the process tree uses multiple cores; short polling windows may show some sampling jitter. |
+| **Performance Dashboard (GUI, live)** | During execution the status line refreshes about every 25 ms with elapsed time, CPU utilization over the latest polling interval, and the target process's current working set. The embedded chart keeps the latest 120 samples and plots raw CPU plus EMA and RSS history. When Job Object tracking is enabled, live CPU includes the process tree; current RSS is for the root process. | Shows `HIGH` when CPU is **above 80% of one core** or root RSS is **above 512 MiB**. These GUI defaults are fixed; CLI resource limits configure CLI alerts and do not change the GUI. CPU may exceed 100% for multi-core trees; short polling windows can show sampling jitter. |
+| **Benchmark Lab (GUI chart)** | For at least two completed repetitions, plots per-run wall time, EMA (alpha 0.30), the batch-mean threshold, Z-score outliers (`|z| >= 2`, red circles), CPU utilization, and peak RSS. Purple squares mark wall times at or above the mean. | Uses the same wall-time algorithms as CLI analysis. The GUI has no separate configurable wall-time limit; the dashed reference is the run mean. Resource-limit configuration remains a CLI feature. |
 | **Benchmark Lab (CLI, live + completed runs)** | Configured `--cpu-threshold` / `--memory-threshold` limits trigger one live stderr alert when crossed (CPU interval utilization / current root RSS), then print per-run CPU utilization and peak root-process working set with `OVER` / `within` status. CPU percentage uses a one-core basis and can exceed 100% for multi-core workloads. This runs alongside `--analyze` if both are requested. | Optional: no resource warning is calculated unless a corresponding limit is configured. A limit is reached at equality. Warnings do not change the command's exit code or report schema. |
-| **CRR Self-Performance (CLI)** | After each command/benchmark, prints CRR's own CPU use as `CRR CPU time / total CRR wall time` and its peak working set. This measures observer overhead, not target usage. | Always reports status; `HIGH` when CPU exceeds 5% or CRR peak RSS exceeds 128 MiB by default. Override with `--self-cpu-threshold` / `--self-memory-threshold`. Very short commands may show noisier CPU percentages due to Windows CPU-time counter granularity. |
+| **CRR Self-Performance (GUI + CLI)** | The GUI shows CRR CPU/current RSS as the command runs and as threshold gauges in the chart; its CPU ratio is CRR CPU time divided by supervised target wall time. The CLI reports CRR CPU/elapsed time and peak RSS after each run. | GUI gauges warn above 5% CPU or 128 MiB current RSS; CLI defaults use 5% CPU or 128 MiB peak RSS. CLI thresholds are configurable with `--self-cpu-threshold` / `--self-memory-threshold`. Very short runs can produce noisier CPU ratios due to timer granularity. |
 
-All three diagnostics go to **stderr**, keeping human/JSON/CSV reports and `-o` files unchanged. The live GUI status is transient; the final formatted report continues to show its existing end-of-run metrics.
+CLI diagnostics go to **stderr**, keeping human/JSON/CSV reports and `-o` files unchanged. GUI graphs and live target/CRR readings are transient; the final formatted report continues to show its existing end-of-run target metrics.
 
 ### Quick demo from Windows Command Prompt
 
@@ -307,13 +311,13 @@ build.bat
    ```cmd
    .\bin\crr_gui.exe
    ```
-   Set **Working directory** to `C:\Command Resource Reporter\bin`, enter `cpu_burn.exe 3000`, and click **Run Benchmark / Report**. Watch the status line while it runs for live CPU and current RSS; high usage is marked `HIGH` (default: above 80% CPU or 512 MiB RSS).
+   Set **Working directory** to `C:\Command Resource Reporter\bin`, enter `cpu_burn.exe 3000`, and click **Run Benchmark / Report**. The right pane shows the live chart above the original text output while the command runs: blue is raw target CPU, orange is its EMA, and green is current RSS. The CRR self-performance line shows CRR CPU/current RSS; the status line marks target CPU above 80% or RSS above 512 MiB as `HIGH`. Click **Expand Chart** to use the full right pane for the graph; **Show Report** returns to the combined chart-and-output view.
 
 2. **Benchmark Lab (completed-run comparison):** Run three CPU-burn samples:
    ```cmd
    .\bin\crr.exe -q -n 3 --analyze --wall-time-threshold 0.5 --cpu-threshold 50 --memory-threshold 1 -- .\bin\cpu_burn.exe 600
    ```
-   This prints EMA, Z-score, and threshold analysis, live threshold alerts, and per-run CPU/RSS limit results. The 0.5-second, 50% CPU, and 1 MiB RSS limits are intentionally low so the demo flags are easy to see.
+   This prints EMA, Z-score, and threshold analysis, live threshold alerts, and per-run CPU/RSS limit results. In the GUI, set repeat count to `3`, run the same CPU workload, and the chart switches to completed-run wall time with EMA, a mean line, Z-score/threshold markers, plus CPU and peak RSS panels. The 0.5-second, 50% CPU, and 1 MiB RSS limits in the CLI command are intentionally low so the demo flags are easy to see.
 
 3. **CRR Self-Performance Dashboard:** Run a one-second sleep workload:
    ```cmd
@@ -341,11 +345,14 @@ bin\crr_gui.exe
 - **Execution Settings**: Numeric fields for Timeout and Benchmark Repeat count, plus checkboxes for Job Object tree tracking and output capture.
 - **Input Validation**: The timeout and repeat fields accept digits only (`0` = no timeout, repeat 1–10000). Letters, signs, or out-of-range values raise an `Invalid Input` message naming the field and return focus to it.
 - **Worker Thread Execution**: Commands run on an asynchronous worker thread so the GUI remains 100% responsive with live timer and memory updates.
-- **Live Target Dashboard**: About every 25 ms, the status line shows elapsed time, CPU utilization, and current root-process RSS; `HIGH` marks CPU above 80% or RSS above 512 MiB.
+- **Live Target Dashboard**: About every 25 ms, the status line shows elapsed time, CPU utilization, and current root-process RSS; `HIGH` marks CPU above 80% or RSS above 512 MiB. The chart plots the latest 120 CPU samples with EMA and the RSS time series.
+- **Completed-Run Chart**: With at least two completed repetitions, the chart shows wall-time samples, EMA, the batch mean, Z-score outliers (red), threshold crossings (purple), CPU, and peak RSS. It uses the project EMA/Z-score/threshold functions.
+- **CRR Self-Performance**: A separate status line shows CRR CPU/current RSS and marks values above 5% CPU or 128 MiB RSS. The chart contains matching CPU/RSS gauges; these are observer metrics, not target measurements.
 - **Real-Time Metrics Grid**: A 12-row dual-column ListView for a single run, switching to mean/min/max/std-dev rows for a benchmark.
+- **Combined Chart and Report**: The right-hand pane shows the graph above the text output. **Expand Chart** temporarily gives the graph the full pane; **Show Report** returns to the combined view.
 - **Log / Output Console**: Monospaced console view displaying child stdout, stderr, and the generated report with proper line breaks.
 - **Export Toolbar**: Native dialogs to export results to **JSON**, **CSV**, or copy the report directly to the Windows Clipboard.
-- **Reproducible screenshots**: `tools\capture_gui.ps1` drives the real controls and captures the window (see `docs/screenshots/`).
+- **Reproducible screenshots**: `tools\capture_gui.ps1` captures idle, report, live-chart, benchmark-chart, and launch-failure views in `docs/screenshots/`.
 
 Closing the window while a command is running cancels it, waits for the worker thread to exit, and only then releases state.
 

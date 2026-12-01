@@ -34,7 +34,7 @@ windres -i src/gui/resource.rc -o build/resource.o
 if %ERRORLEVEL% NEQ 0 ( echo Failed to compile resources & exit /b 1 )
 
 echo [5/8] Building GUI Executable (bin/crr_gui.exe)...
-gcc %CFLAGS% src/gui/gui_main.c build/resource.o build/libcrr.a -mwindows -lcomctl32 -lcomdlg32 -lshlwapi -lole32 -lpsapi -o bin/crr_gui.exe
+gcc %CFLAGS% src/gui/gui_main.c src/gui/chart.c build/resource.o build/libcrr.a -mwindows -lcomctl32 -lcomdlg32 -lshlwapi -lole32 -lpsapi -o bin/crr_gui.exe
 if %ERRORLEVEL% NEQ 0 ( echo Failed to build GUI executable & exit /b 1 )
 
 echo [6/8] Building Test Workloads...

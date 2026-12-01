@@ -1,7 +1,7 @@
 # Drives the real GUI through the interactions that produced past defects:
-# Enter-to-run, live resource dashboard, resize/reflow, invalid-field messages,
-# export gating during a run, cancelled-benchmark accounting, Cancel during a
-# run, and closing the window mid-run. Exits 0 only if every assertion passes.
+# Enter-to-run, live resource/chart dashboard, CRR self metrics, benchmark chart
+# toggling, resize/reflow, invalid fields, export gating, cancellation, and close.
+# Exits 0 only if every assertion passes.
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;
@@ -26,6 +26,10 @@ public static class W32i {
     [DllImport("user32.dll")]
     public static extern bool IsWindowEnabled(IntPtr h);
     [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr h, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
@@ -37,6 +41,7 @@ $SWP_NOMOVE = 0x0002; $SWP_NOZORDER = 0x0004
 $CMD = 1001; $TIMEOUT = 1004; $REPEAT = 1005; $BTN_RUN = 1008
 $BTN_CANCEL = 1009; $BTN_CLEAR = 1010; $STATUS = 1012
 $EXPORT_JSON = 1017; $EXPORT_CSV = 1018; $BTN_COPY = 1019; $LOG = 1021
+$BTN_CHART = 1022; $SELF_STATUS = 1023; $CHART = 1024
 
 $script:failures = 0
 function Assert([bool]$cond, [string]$name) {
@@ -48,6 +53,12 @@ function Get-Text([IntPtr]$h) {
     $len = [int][W32i]::SendMessage($h, $WM_GETTEXTLENGTH, [IntPtr]::Zero, [IntPtr]::Zero)
     $sb = New-Object System.Text.StringBuilder ($len + 1)
     [void][W32i]::SendMessageGet($h, $WM_GETTEXT, [IntPtr]($len + 1), $sb)
+    return $sb.ToString()
+}
+
+function Get-WindowTitle([IntPtr]$h) {
+    $sb = New-Object System.Text.StringBuilder 128
+    [void][W32i]::GetWindowText($h, $sb, $sb.Capacity)
     return $sb.ToString()
 }
 
@@ -78,6 +89,9 @@ try {
     $status = [W32i]::GetDlgItem($h, $STATUS)
     $cancel = [W32i]::GetDlgItem($h, $BTN_CANCEL)
     $log = [W32i]::GetDlgItem($h, $LOG)
+    $chartButton = [W32i]::GetDlgItem($h, $BTN_CHART)
+    $chart = [W32i]::GetDlgItem($h, $CHART)
+    $selfStatus = [W32i]::GetDlgItem($h, $SELF_STATUS)
 
     # Window geometry, used to verify that resizing reflows the controls.
     $wr = New-Object W32i+RECT
@@ -98,6 +112,13 @@ try {
     Assert ($live -match 'CPU .* HIGH') ("High target CPU is marked HIGH: " + $live)
     $s = Wait-Status $status 'Completed successfully' 10
     Assert ($s -match 'Completed successfully') ("Enter triggers run: " + $s)
+    Assert ([W32i]::IsWindowVisible($chart) -and [W32i]::IsWindowVisible($log)) 'Live chart and text report are visible together'
+    Assert ((Get-WindowTitle $chartButton) -eq 'Expand Chart') 'Combined view offers an expanded chart'
+    Assert ((Get-Text $selfStatus) -match 'CRR self-performance: CPU') 'GUI reports CRR self CPU and RSS'
+    [void][W32i]::SendMessage($chartButton, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+    Assert ([W32i]::IsWindowVisible($chart) -and (-not [W32i]::IsWindowVisible($log))) 'Expand Chart uses the full results pane'
+    [void][W32i]::SendMessage($chartButton, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+    Assert ([W32i]::IsWindowVisible($chart) -and [W32i]::IsWindowVisible($log)) 'Show Report restores the combined view'
 
     # 2. Resizing the window reflows every control proportionally.
     [void][W32i]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, ($origW + 240), ($origH + 160), ($SWP_NOMOVE -bor $SWP_NOZORDER))
@@ -185,6 +206,8 @@ try {
     [void][W32i]::PostMessage($cmd, $WM_CHAR, [IntPtr]13, [IntPtr]1)
     $s = Wait-Status $status 'Benchmark complete' 10
     Assert ($s -match 'Benchmark complete \(2 runs\)') ("Valid values run a 2-run benchmark: " + $s)
+    Assert ([W32i]::IsWindowVisible($chart) -and [W32i]::IsWindowVisible($log)) 'Benchmark chart and text report are visible together'
+    Assert ((Get-WindowTitle $chartButton) -eq 'Expand Chart') 'Benchmark chart can expand to full pane'
     [void][W32i]::SendMessageStr($timeout, $WM_SETTEXT, [IntPtr]::Zero, '0')
 
     # 4. Export actions must be unavailable mid-run, and cancelling a benchmark

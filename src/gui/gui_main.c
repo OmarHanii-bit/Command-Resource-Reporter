@@ -19,6 +19,8 @@
  *    - Smooth animated Marquee progress bar indicating ongoing process execution.
  *    - 12-row dual-column ListView control displaying status, wall-clock, CPU times,
  *      utilization percentage, Peak RSS, commit charge, page faults, I/O, and process tree count.
+ *    - Right-hand results pane stacks the embedded graph above the text report;
+ *      "Expand Chart" temporarily gives the graph the full pane.
  *
  * 3. User Workflows & Demonstrations:
  *    - One-click preset demonstration buttons (CPU Burn, Mem Burn, Sleep Delay, Child Tree).
@@ -32,12 +34,16 @@
 #include "crr_formatter.h"
 #include "crr_stats.h"
 #include "crr_version.h"
+#include "chart.h"
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <psapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,10 +76,16 @@
 #define IDC_BTN_COPY_REPORT    1019
 #define IDC_METRICS_LIST       1020
 #define IDC_OUTPUT_LOG         1021
+#define IDC_BTN_CHART          1022
+#define IDC_SELF_STATUS_LABEL  1023
+#define IDC_BENCHMARK_CHART    1024
 
-/* GUI alerts are deliberately fixed defaults; CLI Benchmark Lab limits are configurable. */
+/* Dashboard thresholds match the CLI defaults; the GUI keeps these fixed. */
 #define LIVE_TARGET_CPU_LIMIT_PCT 80.0
 #define LIVE_TARGET_RSS_LIMIT_BYTES (512ULL * 1024ULL * 1024ULL)
+#define LIVE_CRR_CPU_LIMIT_PCT 5.0
+#define LIVE_CRR_RSS_LIMIT_BYTES (128ULL * 1024ULL * 1024ULL)
+#define GUI_EMA_ALPHA 0.30
 
 /**
  * @brief Global application state structure.
@@ -96,17 +108,97 @@ typedef struct {
     crr_metrics_t *multi_runs;          /**< Array of individual benchmark runs */
     size_t multi_runs_count;            /**< Total count of benchmark runs */
     char last_human_report[8192];       /**< Formatted human-readable report text */
+
+    double live_cpu_ema_pct;            /**< EMA of live target CPU samples */
+    bool live_cpu_ema_initialized;      /**< Whether the live EMA has its first sample */
+    uint64_t self_cpu_start_100ns;      /**< CRR process CPU baseline for current operation */
+    bool self_cpu_start_valid;          /**< Whether the CRR CPU baseline was sampled */
+    double self_elapsed_before_current_sec; /**< Target wall time from earlier benchmark runs */
+    double last_self_cpu_pct;           /**< Latest CRR CPU / target wall-time percentage */
+    uint64_t last_self_current_rss;     /**< Latest CRR current working set */
+    uint64_t last_self_peak_rss;        /**< Latest CRR peak working set */
+    bool last_self_sample_valid;        /**< Whether CRR CPU and memory sampling succeeded */
+    DWORD self_sample_tick;             /**< Last CRR self-metric sample tick */
+    double self_sample_cpu_pct;         /**< Cached CRR CPU percentage for progress events */
+    uint64_t self_sample_current_rss;   /**< Cached CRR current working set */
+    uint64_t self_sample_peak_rss;      /**< Cached CRR peak working set */
+    bool self_sample_initialized;       /**< Whether the worker has sampled CRR yet */
+    bool self_sample_valid;             /**< Whether cached CRR self metrics are valid */
+    HWND hChart;                        /**< Embedded GDI chart child control */
+    bool chart_expanded;                /**< Whether the chart fills the results pane */
+    bool chart_data_available;          /**< Whether the chart has at least one sample */
+    bool live_sample_initialized;       /**< Whether target live values have been received */
+    double last_target_cpu_pct;         /**< Latest target CPU sample */
+    uint64_t last_target_rss_bytes;     /**< Latest target current RSS sample */
 } gui_state_t;
 
 typedef struct {
     double elapsed;
+    double total_elapsed;
     double cpu_utilization_pct;
     uint64_t rss;
+    double self_cpu_utilization_pct;
+    uint64_t self_current_rss;
+    uint64_t self_peak_rss;
+    bool self_sample_valid;
 } prog_info_t;
 
 static gui_state_t g_state;
 static HFONT g_hFontUI = NULL;
 static HFONT g_hFontMono = NULL;
+
+static bool get_process_cpu_ticks_100ns(HANDLE process, uint64_t *ticks_out) {
+    if (!process || !ticks_out) return false;
+    FILETIME creation_time, exit_time, kernel_time, user_time;
+    if (!GetProcessTimes(process, &creation_time, &exit_time, &kernel_time, &user_time)) {
+        return false;
+    }
+
+    ULARGE_INTEGER kernel_ticks, user_ticks;
+    kernel_ticks.LowPart = kernel_time.dwLowDateTime;
+    kernel_ticks.HighPart = kernel_time.dwHighDateTime;
+    user_ticks.LowPart = user_time.dwLowDateTime;
+    user_ticks.HighPart = user_time.dwHighDateTime;
+    *ticks_out = kernel_ticks.QuadPart + user_ticks.QuadPart;
+    return true;
+}
+
+static bool get_process_memory_sample(uint64_t *current_rss, uint64_t *peak_rss) {
+    if (!current_rss || !peak_rss) return false;
+    PROCESS_MEMORY_COUNTERS_EX counters;
+    memset(&counters, 0, sizeof(counters));
+    counters.cb = sizeof(counters);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(),
+                              (PROCESS_MEMORY_COUNTERS*)&counters,
+                              sizeof(counters))) {
+        return false;
+    }
+    *current_rss = (uint64_t)counters.WorkingSetSize;
+    *peak_rss = (uint64_t)counters.PeakWorkingSetSize;
+    return true;
+}
+
+static void set_self_status(HWND hwnd, bool valid, double cpu_pct,
+                            uint64_t current_rss, uint64_t peak_rss) {
+    char current_buf[48];
+    char peak_buf[48];
+    char status[256];
+    if (!valid) {
+        SetDlgItemTextA(hwnd, IDC_SELF_STATUS_LABEL,
+                        "CRR self-performance: CPU/RSS sample unavailable");
+        return;
+    }
+
+    crr_format_bytes(current_rss, current_buf, sizeof(current_buf));
+    crr_format_bytes(peak_rss, peak_buf, sizeof(peak_buf));
+    bool high_cpu = cpu_pct > LIVE_CRR_CPU_LIMIT_PCT;
+    bool high_rss = current_rss > LIVE_CRR_RSS_LIMIT_BYTES;
+    snprintf(status, sizeof(status),
+             "CRR self-performance: CPU %.1f%%%s | RSS %s%s | Peak %s",
+             cpu_pct, high_cpu ? " HIGH" : "", current_buf,
+             high_rss ? " HIGH" : "", peak_buf);
+    SetDlgItemTextA(hwnd, IDC_SELF_STATUS_LABEL, status);
+}
 
 /**
  * @brief Enables the controls that are only valid while no run is active.
@@ -121,6 +213,7 @@ static void set_run_controls_enabled(HWND hwnd, bool idle) {
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_EXPORT_JSON), idle);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_EXPORT_CSV), idle);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_COPY_REPORT), idle);
+    EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), g_state.chart_data_available);
 }
 
 /**
@@ -140,6 +233,32 @@ static void worker_progress_cb(void *user_data,
         info->elapsed = elapsed_sec;
         info->cpu_utilization_pct = current_cpu_utilization_pct;
         info->rss = current_rss_bytes;
+        double total_target_elapsed = state->self_elapsed_before_current_sec + elapsed_sec;
+        info->total_elapsed = total_target_elapsed;
+        DWORD now = GetTickCount();
+        if (!state->self_sample_initialized ||
+            (DWORD)(now - state->self_sample_tick) >= 250) {
+            uint64_t current_self_cpu_100ns = 0;
+            uint64_t current_self_rss = 0;
+            uint64_t peak_self_rss = 0;
+            state->self_sample_valid =
+                state->self_cpu_start_valid && total_target_elapsed > 0.0 &&
+                get_process_cpu_ticks_100ns(GetCurrentProcess(), &current_self_cpu_100ns) &&
+                current_self_cpu_100ns >= state->self_cpu_start_100ns &&
+                get_process_memory_sample(&current_self_rss, &peak_self_rss);
+            state->self_sample_cpu_pct = state->self_sample_valid
+                ? ((double)(current_self_cpu_100ns - state->self_cpu_start_100ns) /
+                   10000000.0 / total_target_elapsed) * 100.0
+                : 0.0;
+            state->self_sample_current_rss = current_self_rss;
+            state->self_sample_peak_rss = peak_self_rss;
+            state->self_sample_tick = now;
+            state->self_sample_initialized = true;
+        }
+        info->self_sample_valid = state->self_sample_valid;
+        info->self_cpu_utilization_pct = state->self_sample_cpu_pct;
+        info->self_current_rss = state->self_sample_current_rss;
+        info->self_peak_rss = state->self_sample_peak_rss;
         if (!PostMessageA(state->hwnd, WM_CRR_PROGRESS, 0, (LPARAM)info)) {
             free(info);
         }
@@ -173,6 +292,7 @@ static DWORD WINAPI worker_thread_proc(LPVOID lpParam) {
             worker_cancel_cb,
             state
         );
+        state->self_elapsed_before_current_sec = state->last_metrics.wall_time_sec;
         crr_format_human(&state->last_metrics, &state->opts, state->last_human_report, sizeof(state->last_human_report));
     } else {
         /* Multi-run benchmark execution */
@@ -201,6 +321,7 @@ static DWORD WINAPI worker_thread_proc(LPVOID lpParam) {
                 worker_cancel_cb,
                 state
             );
+            state->self_elapsed_before_current_sec += state->multi_runs[i].wall_time_sec;
             /* A cancelled run never finished, so it must not enter the sample set. */
             if (state->multi_runs[i].status_code == CRR_ERR_CANCELLED) break;
             state->multi_runs_count = i + 1;
@@ -304,6 +425,54 @@ static void layout_children(HWND hwnd) {
         if (h < 1) h = 1;
         MoveWindow(g_geom[i].hwnd, x, y, w, h, TRUE);
     }
+}
+
+static void layout_result_panes(HWND hwnd) {
+    RECT client;
+    HWND metrics = GetDlgItem(hwnd, IDC_METRICS_LIST);
+    HWND log = GetDlgItem(hwnd, IDC_OUTPUT_LOG);
+    if (!g_state.hChart || !metrics || !log || !GetClientRect(hwnd, &client)) return;
+
+    RECT metrics_rect;
+    if (!GetWindowRect(metrics, &metrics_rect)) return;
+    POINT corners[2] = {
+        { metrics_rect.left, metrics_rect.top },
+        { metrics_rect.right, metrics_rect.bottom }
+    };
+    MapWindowPoints(NULL, hwnd, corners, 2);
+
+    int left = corners[1].x + 10;
+    int top = corners[0].y;
+    int right = client.right - 15;
+    int bottom = client.bottom - 16;
+    int width = right - left;
+    int height = bottom - top;
+    if (width <= 0 || height <= 0) return;
+
+    if (!g_state.chart_data_available) {
+        ShowWindow(g_state.hChart, SW_HIDE);
+        ShowWindow(log, SW_SHOW);
+        MoveWindow(log, left, top, width, height, TRUE);
+        return;
+    }
+
+    ShowWindow(g_state.hChart, SW_SHOW);
+    if (g_state.chart_expanded) {
+        ShowWindow(log, SW_HIDE);
+        MoveWindow(g_state.hChart, left, top, width, height, TRUE);
+        SetDlgItemTextA(hwnd, IDC_BTN_CHART, "Show Report");
+        return;
+    }
+
+    const int gap = 6;
+    int available = height - gap;
+    int chart_height = (int)(available * 0.55);
+    if (chart_height < 1) chart_height = 1;
+    MoveWindow(g_state.hChart, left, top, width, chart_height, TRUE);
+    MoveWindow(log, left, top + chart_height + gap, width,
+               height - chart_height - gap, TRUE);
+    ShowWindow(log, SW_SHOW);
+    SetDlgItemTextA(hwnd, IDC_BTN_CHART, "Expand Chart");
 }
 
 /**
@@ -770,6 +939,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
             CreateWindowA("BUTTON", "Clear", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
                           305, 108, 80, 30, hwnd, (HMENU)IDC_BTN_CLEAR, NULL, NULL);
+            HWND hChartButton = CreateWindowA("BUTTON", "Expand Chart",
+                                               WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
+                                               400, 108, 100, 30, hwnd,
+                                               (HMENU)IDC_BTN_CHART, NULL, NULL);
+            EnableWindow(hChartButton, FALSE);
 
             /* Export Buttons */
             CreateWindowA("BUTTON", "Export JSON...", WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
@@ -784,28 +958,43 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             15, 146, 935, 14, hwnd, (HMENU)IDC_PROGRESS, NULL, NULL);
             CreateWindowA("STATIC", "Status: Ready", WS_VISIBLE | WS_CHILD,
                           15, 164, 935, 20, hwnd, (HMENU)IDC_STATUS_LABEL, NULL, NULL);
+            CreateWindowA("STATIC", "CRR self-performance: waiting for first sample",
+                          WS_VISIBLE | WS_CHILD,
+                          15, 183, 935, 18, hwnd, (HMENU)IDC_SELF_STATUS_LABEL, NULL, NULL);
 
             /* Metrics Dashboard Table (Left) */
             HWND hList = CreateWindowExA(WS_EX_CLIENTEDGE, WC_LISTVIEWA, "",
                                          WS_VISIBLE | WS_CHILD | LVS_REPORT | LVS_SINGLESEL,
-                                         15, 190, 500, 480, hwnd, (HMENU)IDC_METRICS_LIST, NULL, NULL);
+                                         15, 204, 500, 466, hwnd, (HMENU)IDC_METRICS_LIST, NULL, NULL);
             init_metrics_list(hList);
 
             /* Output and Log Console Viewer (Right) */
             CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "Command Resource Reporter ready.\r\nEnter a command and click 'Run Benchmark / Report' or select a quick preset.",
                             WS_VISIBLE | WS_CHILD | ES_MULTILINE | ES_AUTOVSCROLL |
                             ES_AUTOHSCROLL | WS_VSCROLL | WS_HSCROLL | ES_READONLY,
-                            525, 190, 425, 480, hwnd, (HMENU)IDC_OUTPUT_LOG, NULL, NULL);
+                            525, 204, 425, 466, hwnd, (HMENU)IDC_OUTPUT_LOG, NULL, NULL);
+
+            g_state.hChart = crr_chart_create(hwnd, GetModuleHandleA(NULL),
+                                              IDC_BENCHMARK_CHART, 525, 204, 425, 466);
+            if (!g_state.hChart) {
+                MessageBoxA(hwnd, "Failed to create the performance chart control.",
+                            "GUI Initialization Error", MB_OK | MB_ICONERROR);
+                return -1;
+            }
 
             /* Apply clean fonts to all controls */
             EnumChildWindows(hwnd, SetChildFontProc, 0);
             capture_design_layout(hwnd);
+            layout_result_panes(hwnd);
 
             return 0;
         }
 
         case WM_SIZE:
-            if (wParam != SIZE_MINIMIZED) layout_children(hwnd);
+            if (wParam != SIZE_MINIMIZED) {
+                layout_children(hwnd);
+                layout_result_panes(hwnd);
+            }
             return 0;
 
         case WM_GETMINMAXINFO: {
@@ -823,6 +1012,37 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (info) {
                 char stat_buf[256];
                 char rss_buf[64];
+                if (!g_state.live_cpu_ema_initialized) {
+                    g_state.live_cpu_ema_pct = info->cpu_utilization_pct;
+                    g_state.live_cpu_ema_initialized = true;
+                } else {
+                    g_state.live_cpu_ema_pct =
+                        GUI_EMA_ALPHA * info->cpu_utilization_pct +
+                        (1.0 - GUI_EMA_ALPHA) * g_state.live_cpu_ema_pct;
+                }
+                g_state.last_target_cpu_pct = info->cpu_utilization_pct;
+                g_state.last_target_rss_bytes = info->rss;
+                g_state.live_sample_initialized = true;
+                g_state.last_self_sample_valid = info->self_sample_valid;
+                g_state.last_self_cpu_pct = info->self_cpu_utilization_pct;
+                g_state.last_self_current_rss = info->self_current_rss;
+                g_state.last_self_peak_rss = info->self_peak_rss;
+
+                crr_chart_live_sample_t sample;
+                sample.elapsed_sec = info->total_elapsed;
+                sample.target_cpu_pct = info->cpu_utilization_pct;
+                sample.target_cpu_ema_pct = g_state.live_cpu_ema_pct;
+                sample.target_rss_bytes = info->rss;
+                sample.crr_cpu_pct = info->self_cpu_utilization_pct;
+                sample.crr_rss_bytes = info->self_current_rss;
+                sample.crr_sample_valid = info->self_sample_valid;
+                if (crr_chart_add_live_sample(g_state.hChart, &sample)) {
+                    bool first_chart_sample = !g_state.chart_data_available;
+                    g_state.chart_data_available = true;
+                    EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), TRUE);
+                    if (first_chart_sample) layout_result_panes(hwnd);
+                }
+
                 crr_format_bytes(info->rss, rss_buf, sizeof(rss_buf));
                 /* Mark target pressure immediately without changing the execution outcome. */
                 bool high_cpu = info->cpu_utilization_pct > LIVE_TARGET_CPU_LIMIT_PCT;
@@ -832,6 +1052,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                          info->elapsed, info->cpu_utilization_pct,
                          high_cpu ? " HIGH" : "", rss_buf, high_rss ? " HIGH" : "");
                 SetDlgItemTextA(hwnd, IDC_STATUS_LABEL, stat_buf);
+                set_self_status(hwnd, info->self_sample_valid,
+                                info->self_cpu_utilization_pct,
+                                info->self_current_rss, info->self_peak_rss);
                 free(info);
             }
             return 0;
@@ -876,6 +1099,61 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             SetDlgItemTextA(hwnd, IDC_STATUS_LABEL, stat_buf);
 
+            uint64_t final_cpu_ticks = 0;
+            uint64_t final_current_rss = 0;
+            uint64_t final_peak_rss = 0;
+            g_state.last_self_sample_valid =
+                g_state.self_cpu_start_valid &&
+                g_state.self_elapsed_before_current_sec > 0.0 &&
+                get_process_cpu_ticks_100ns(GetCurrentProcess(), &final_cpu_ticks) &&
+                final_cpu_ticks >= g_state.self_cpu_start_100ns &&
+                get_process_memory_sample(&final_current_rss, &final_peak_rss);
+            if (g_state.last_self_sample_valid) {
+                g_state.last_self_cpu_pct =
+                    ((double)(final_cpu_ticks - g_state.self_cpu_start_100ns) /
+                     10000000.0 / g_state.self_elapsed_before_current_sec) * 100.0;
+                g_state.last_self_current_rss = final_current_rss;
+                g_state.last_self_peak_rss = final_peak_rss;
+            }
+            set_self_status(hwnd, g_state.last_self_sample_valid,
+                            g_state.last_self_cpu_pct,
+                            g_state.last_self_current_rss,
+                            g_state.last_self_peak_rss);
+
+            crr_chart_live_sample_t final_sample;
+            final_sample.elapsed_sec = g_state.self_elapsed_before_current_sec;
+            final_sample.target_cpu_pct = g_state.live_sample_initialized
+                ? g_state.last_target_cpu_pct
+                : (g_state.opts.repeat_count > 1 && g_state.multi_runs_count > 0
+                   ? g_state.multi_runs[g_state.multi_runs_count - 1].cpu_utilization_pct
+                   : g_state.last_metrics.cpu_utilization_pct);
+            final_sample.target_cpu_ema_pct = g_state.live_cpu_ema_initialized
+                ? g_state.live_cpu_ema_pct : final_sample.target_cpu_pct;
+            final_sample.target_rss_bytes = g_state.live_sample_initialized
+                ? g_state.last_target_rss_bytes
+                : (g_state.opts.repeat_count > 1 && g_state.multi_runs_count > 0
+                   ? g_state.multi_runs[g_state.multi_runs_count - 1].max_rss_bytes
+                   : g_state.last_metrics.max_rss_bytes);
+            final_sample.crr_cpu_pct = g_state.last_self_cpu_pct;
+            final_sample.crr_rss_bytes = g_state.last_self_current_rss;
+            final_sample.crr_sample_valid = g_state.last_self_sample_valid;
+            if (g_state.self_elapsed_before_current_sec > 0.0 &&
+                crr_chart_add_live_sample(g_state.hChart, &final_sample)) {
+                bool first_chart_sample = !g_state.chart_data_available;
+                g_state.chart_data_available = true;
+                EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), TRUE);
+                if (first_chart_sample) layout_result_panes(hwnd);
+            }
+
+            if (g_state.opts.repeat_count > 1 &&
+                g_state.multi_runs_count > 1 &&
+                !spawn_failed &&
+                !crr_chart_set_benchmark(g_state.hChart, g_state.multi_runs,
+                                         g_state.multi_runs_count)) {
+                MessageBoxA(hwnd, "Unable to prepare completed-run chart data.",
+                            "Chart Error", MB_OK | MB_ICONERROR);
+            }
+
             update_metrics_display(hwnd);
             return 0;
         }
@@ -918,7 +1196,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     ListView_DeleteAllItems(GetDlgItem(hwnd, IDC_METRICS_LIST));
                     SetDlgItemTextA(hwnd, IDC_OUTPUT_LOG, "");
                     SetDlgItemTextA(hwnd, IDC_STATUS_LABEL, "Status: Ready");
+                    SetDlgItemTextA(hwnd, IDC_SELF_STATUS_LABEL,
+                                    "CRR self-performance: waiting for first sample");
                     SendMessageA(GetDlgItem(hwnd, IDC_PROGRESS), PBM_SETPOS, 0, 0);
+                    crr_chart_reset_live(g_state.hChart);
+                    g_state.chart_data_available = false;
+                    g_state.chart_expanded = false;
+                    g_state.live_sample_initialized = false;
+                    g_state.live_cpu_ema_initialized = false;
+                    EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), FALSE);
+                    layout_result_panes(hwnd);
+                    break;
+
+                case IDC_BTN_CHART:
+                    if (!g_state.chart_data_available) break;
+                    g_state.chart_expanded = !g_state.chart_expanded;
+                    layout_result_panes(hwnd);
+                    InvalidateRect(g_state.hChart, NULL, TRUE);
                     break;
 
                 case IDC_BTN_CANCEL:
@@ -972,6 +1266,29 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
                     g_state.cancel_requested = false;
                     g_state.is_running = true;
+                    g_state.self_elapsed_before_current_sec = 0.0;
+                    g_state.live_cpu_ema_initialized = false;
+                    g_state.live_sample_initialized = false;
+                    g_state.self_sample_tick = 0;
+                    g_state.self_sample_cpu_pct = 0.0;
+                    g_state.self_sample_current_rss = 0;
+                    g_state.self_sample_peak_rss = 0;
+                    g_state.self_sample_initialized = false;
+                    g_state.self_sample_valid = false;
+                    g_state.chart_data_available = false;
+                    g_state.last_target_cpu_pct = 0.0;
+                    g_state.last_target_rss_bytes = 0;
+                    g_state.self_cpu_start_valid =
+                        get_process_cpu_ticks_100ns(GetCurrentProcess(),
+                                                    &g_state.self_cpu_start_100ns);
+                    g_state.last_self_sample_valid = false;
+                    crr_chart_reset_live(g_state.hChart);
+                    g_state.chart_expanded = false;
+                    layout_result_panes(hwnd);
+                    SetDlgItemTextA(hwnd, IDC_BTN_CHART, "Expand Chart");
+                    EnableWindow(GetDlgItem(hwnd, IDC_BTN_CHART), FALSE);
+                    SetDlgItemTextA(hwnd, IDC_SELF_STATUS_LABEL,
+                                    "CRR self-performance: sampling...");
 
                     set_run_controls_enabled(hwnd, false);
 
@@ -1124,6 +1441,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     icex.dwSize = sizeof(icex);
     icex.dwICC = ICC_WIN95_CLASSES | ICC_PROGRESS_CLASS | ICC_LISTVIEW_CLASSES;
     InitCommonControlsEx(&icex);
+
+    if (!crr_chart_register_class(hInstance)) {
+        MessageBoxA(NULL, "Failed to register the performance chart control.",
+                    "Error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
 
     /* Register Window Class */
     WNDCLASSEXA wc;

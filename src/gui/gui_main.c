@@ -27,6 +27,9 @@
  *    - Interactive cancellation via "Cancel" button, terminating runaway processes.
  *    - File export dialogs (GetSaveFileNameA) for exporting metrics directly to JSON or CSV.
  *    - "Copy Report" button copying full text to Windows Clipboard via OpenClipboard/SetClipboardData.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the GUI and read its results",
+ * for live and completed-run workflows, result panes, and controls.
  */
 
 #include "crr.h"

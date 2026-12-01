@@ -6,6 +6,9 @@
  * This header defines functions for converting raw binary metrics and statistical
  * summaries into human-readable tables, RFC 8259-compliant JSON objects, and
  * RFC 4180-compliant CSV rows, as well as writing the formatted outputs to files or stdout.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "CLI output and interpretation" and
+ * "GUI results table and text report".
  */
 
 #ifndef CRR_FORMATTER_H

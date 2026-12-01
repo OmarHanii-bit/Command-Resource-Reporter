@@ -3,7 +3,7 @@
  * @brief Comprehensive automated unit and integration test runner for CRR.
  * @responsibility Habiba Mohamed Omar (692400714) - QA, Verification & Documentation.
  *
- * This test suite executes 95 assertions across 17 test suites:
+ * This test suite executes 96 assertions across 17 test suites:
  * 1. Unit Tests:
  *    - Options initialization defaults.
  *    - Byte formatting thresholds (B, KiB, MiB, GiB).
@@ -22,6 +22,9 @@
  *    - Standard output interception and pipe drainage.
  *    - Bounded post-exit drainage when a detached descendant holds the pipe.
  *    - Windows Job Object multi-process child tree tracking.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the regression tests", for
+ * commands and an explanation of the test runner's final summary.
  */
 
 #include "crr.h"

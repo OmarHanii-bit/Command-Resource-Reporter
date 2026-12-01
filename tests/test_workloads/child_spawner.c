@@ -10,6 +10,9 @@
  * 1. Windows Job Objects track the entire process tree automatically.
  * 2. Child process counts (> 1) are accurately captured.
  * 3. Child CPU times and child memory footprints are aggregated into the parent's metrics report.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the CLI" and "Source-file
+ * execution map", for process-tree test use.
  */
 
 #include <stdio.h>

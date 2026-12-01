@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Responsibility: MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer. -->
+<!--
+  @file app.manifest
+  @brief Enables Common Controls v6 and DPI awareness for the native GUI.
+  Execution guide: see EXECUTION_GUIDE.md, "Build the project" and "Source-file execution map".
+  Responsibility: MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
+-->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
     version="1.0.0.0"

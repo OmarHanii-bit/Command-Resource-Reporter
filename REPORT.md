@@ -3,6 +3,8 @@
 **Language Specification**: Pure C Programming Language (ISO/IEC 9899:2011 - C11)  
 **Project Category**: Intermediate Systems Programming Tool  
 
+> For step-by-step build/run commands, output interpretation, GUI graphs, and the complete source-file map, see [EXECUTION_GUIDE.md](EXECUTION_GUIDE.md).
+
 ---
 
 ## 1. Title Page and Team Information

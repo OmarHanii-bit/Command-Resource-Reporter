@@ -18,6 +18,9 @@
  *
  * 3. Serialization Routing:
  *    - Emits Human-readable tables, JSON, or CSV to stdout or user-specified file (-o).
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the CLI", for command syntax,
+ * options, output channels, and benchmark-analysis interpretation.
  */
 
 #include "crr.h"

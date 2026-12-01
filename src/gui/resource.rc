@@ -7,6 +7,9 @@
  * 1. Application Manifest (app.manifest):
  *    - Binds Microsoft.Windows.Common-Controls version 6.0.0.0 for modern visual styles.
  *    - Configures DPI awareness so the user interface scales crisply on high-resolution displays.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Build the project" and
+ * "Source-file execution map"; windres embeds this resource in crr_gui.exe.
  */
 
 #include <windows.h>

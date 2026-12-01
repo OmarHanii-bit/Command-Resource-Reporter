@@ -10,6 +10,9 @@
  * - Maximum observed value
  * - Arithmetic sample mean: \mu = (1/N) * \sum(x_i)
  * - Corrected sample standard deviation: \sigma = \sqrt{(1/(N-1)) * \sum(x_i - \mu)^2}
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Understand the three benchmark
+ * algorithms" and "What each GUI graph means".
  */
 
 #ifndef CRR_STATS_H

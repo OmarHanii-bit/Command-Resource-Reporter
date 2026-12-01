@@ -9,6 +9,9 @@
  * - Process resource usage metrics container (crr_metrics_t)
  * - Execution configuration parameters (crr_options_t)
  * - Interprocess captured output buffers (crr_output_t)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, especially the source-file map and
+ * the CLI/GUI result sections that consume these shared data structures.
  */
 
 #ifndef CRR_H

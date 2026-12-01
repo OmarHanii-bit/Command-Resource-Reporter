@@ -1,4 +1,8 @@
 @echo off
+rem @file build.bat
+rem @brief Build the CRR library, CLI, GUI, test runner, and workloads on Windows.
+rem Usage: run build.bat from the repository root with MinGW-w64 and windres on PATH.
+rem Execution guide: see EXECUTION_GUIDE.md, "Build the project".
 rem Responsibility: Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
 setlocal enabledelayedexpansion
 

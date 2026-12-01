@@ -14,6 +14,9 @@
  *
  * Usage:
  *   sleep_delay.exe [duration_ms]   (default: 300 ms)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md for reproducible single-run and
+ * self-performance dashboard commands.
  */
 
 #include <stdio.h>

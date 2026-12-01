@@ -1,3 +1,6 @@
+# @file Makefile
+# @brief Cross-platform build rules for the CRR library, executables, workloads, and tests.
+# Execution guide: see EXECUTION_GUIDE.md, "Build the project" and "Run the regression tests".
 # Responsibility: Omar Hani Mohamed (692400470) - Team Lead & Systems Architect.
 CC ?= gcc
 CFLAGS ?= -std=c11 -Wall -Wextra -O2 -Iinclude

@@ -6,6 +6,9 @@
  * This header defines the public interface for executing target commands,
  * managing the process lifecycle, attaching operating-system monitoring facilities,
  * streaming periodic progress updates, enforcing timeouts, and retrieving resource metrics.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the CLI" and "Run the GUI and
+ * read its results" for how callers consume execution and progress data.
  */
 
 #ifndef CRR_EXECUTOR_H

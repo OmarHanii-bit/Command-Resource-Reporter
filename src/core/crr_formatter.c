@@ -7,6 +7,9 @@
  * 1. Human-Readable ASCII reports (with aligned columns and binary unit prefixes).
  * 2. RFC 8259-compliant JSON trees (suitable for automated data ingestion).
  * 3. RFC 4180-compliant CSV tabular streams (for Excel, R, or Python pandas analysis).
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "CLI output and interpretation", for
+ * report fields, output destinations, and stdout/stderr separation.
  */
 
 #include "crr_formatter.h"

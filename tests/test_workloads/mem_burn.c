@@ -18,6 +18,9 @@
  *
  * Usage:
  *   mem_burn.exe [mib_to_allocate]   (default: 30 MiB)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the GUI and read its results"
+ * for memory-monitoring context and "Source-file execution map".
  */
 
 #include <stdio.h>

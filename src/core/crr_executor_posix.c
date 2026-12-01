@@ -27,6 +27,9 @@
  * 5. Process Termination:
  *    - Dispatches SIGKILL to child on timeout or cancellation, followed by wait4
  *      to ensure the child does not become a persistent zombie process.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md for POSIX build support and the
+ * platform-specific metrics available from this implementation.
  */
 
 #include "crr_platform.h"

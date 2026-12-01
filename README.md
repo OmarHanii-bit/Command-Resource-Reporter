@@ -7,6 +7,8 @@
 
 > **Systems Programming Tool (Intermediate Level)**: A high-precision systems utility implemented strictly in the **C Programming Language** that executes any arbitrary command and measures its exact operating-system resource consumption, including high-resolution wall-clock elapsed time, user and kernel CPU execution time, CPU utilization percentage, peak resident set size (Peak Working Set / Max RSS), page fault counts, file/device I/O counters, and recursive child process tree accounting via Windows Job Objects.
 
+> **Execution guide:** [EXECUTION_GUIDE.md](EXECUTION_GUIDE.md) covers build and run commands, CLI outputs, GUI results, graph legends, screenshots, and a map of every code file.
+
 ---
 
 ## Table of Contents

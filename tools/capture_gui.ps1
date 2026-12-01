@@ -17,6 +17,9 @@
       05_gui_live_chart.png - live CPU/EMA, RSS, self gauges, and report
       06_gui_benchmark_chart.png - expanded time, CPU, RSS, EMA and alert plots
 
+    Execution guide: see EXECUTION_GUIDE.md, "Generate GUI screenshots", for
+    the command and a description of each captured output.
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\capture_gui.ps1
 #>

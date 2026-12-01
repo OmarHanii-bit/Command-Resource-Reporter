@@ -6,6 +6,12 @@
  * Regression workload: the root exits immediately, but the detached child keeps
  * the inherited pipe write end open for several seconds. A supervisor that
  * blocks on ReadFile until EOF therefore hangs well past the root's exit.
+ *
+ * Usage:
+ *   orphan_spawner.exe
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the regression tests", for
+ * the bounded post-exit pipe-drain scenario.
  */
 
 #include <stdio.h>

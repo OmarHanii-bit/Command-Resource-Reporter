@@ -11,6 +11,9 @@
  *
  * Usage:
  *   output_flood.exe [bytes]   (default: 200000 bytes)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the regression tests", for
+ * the pipe-drain regression this workload exercises.
  */
 
 #include <stdio.h>

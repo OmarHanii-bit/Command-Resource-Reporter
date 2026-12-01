@@ -2,6 +2,8 @@
  * @file chart.c
  * @brief GDI charts for live monitoring and completed CRR benchmarks.
  * @responsibility MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
+ * Execution guide: see EXECUTION_GUIDE.md, "What each GUI graph means", for
+ * live-series colors, benchmark markers, gauge limits, and chart behavior.
  */
 
 #include "chart.h"
@@ -194,6 +196,7 @@ static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
                       const bool *outliers, const bool *threshold_hits,
                       size_t count, double threshold, bool show_threshold,
                       COLORREF primary_color) {
+    /* Compact panels preserve a visible sparkline when the report shares the pane. */
     int area_height = area.bottom - area.top;
     if (count == 0 || area.right - area.left < 140 || area_height < 38) return;
     bool compact = area_height < 70;
@@ -282,6 +285,7 @@ static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
         }
     }
 
+    /* Red circles identify Z-score outliers; purple squares identify threshold hits. */
     if (outliers || threshold_hits) {
         for (size_t i = 0; i < count; ++i) {
             bool is_outlier = outliers && outliers[i];

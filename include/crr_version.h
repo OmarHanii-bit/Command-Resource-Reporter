@@ -5,6 +5,8 @@
  *
  * This header defines semantic versioning constants and project metadata
  * used across both the Command Line Interface (CLI) and Graphical User Interface (GUI).
+ *
+ * Execution guide: see EXECUTION_GUIDE.md for build outputs and executable names.
  */
 
 #ifndef CRR_VERSION_H

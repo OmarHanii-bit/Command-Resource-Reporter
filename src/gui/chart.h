@@ -2,6 +2,8 @@
  * @file chart.h
  * @brief Lightweight Win32 chart child control for CRR's GUI.
  * @responsibility MennaAllah Gamal Ali (692400739) - GUI Front-End Engineer.
+ * Execution guide: see EXECUTION_GUIDE.md, "What each GUI graph means", for
+ * the live sample structure and corresponding output visuals.
  */
 
 #ifndef CRR_GUI_CHART_H

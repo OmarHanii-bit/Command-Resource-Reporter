@@ -7,6 +7,8 @@
  * POSIX-compliant operating system (Linux, macOS, BSD). It pulls in the appropriate
  * operating system kernel headers, ensuring clean separation of concerns and preventing
  * header pollution.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md for platform-specific build and run steps.
  */
 
 #ifndef CRR_PLATFORM_H

@@ -12,6 +12,9 @@
  *
  * Usage:
  *   fail_crash.exe [code|"crash"]   (default: exit code 42)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the regression tests", for
+ * failure and exit-code verification context.
  */
 
 #include <stdio.h>

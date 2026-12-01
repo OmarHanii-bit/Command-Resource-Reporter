@@ -2,6 +2,8 @@
 # Enter-to-run, live resource/chart dashboard, CRR self metrics, benchmark chart
 # toggling, resize/reflow, invalid fields, export gating, cancellation, and close.
 # Exits 0 only if every assertion passes.
+# Execution guide: see EXECUTION_GUIDE.md, "Run the regression tests", for
+# invocation and the interaction scenarios covered here.
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;

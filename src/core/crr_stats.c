@@ -16,6 +16,9 @@
  * Sample variance uses denominator (N - 1) instead of N to yield an unbiased estimator
  * of the population variance for small sample sizes:
  *   s^2 = \frac{1}{N - 1} \sum_{i=1}^{N} (x_i - \bar{x})^2
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Understand the three benchmark
+ * algorithms", for formulas and interpretation of EMA, Z-score, and thresholds.
  */
 
 #include "crr_stats.h"

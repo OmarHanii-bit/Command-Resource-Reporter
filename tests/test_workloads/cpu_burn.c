@@ -11,6 +11,9 @@
  *
  * Usage:
  *   cpu_burn.exe [duration_ms]   (default: 200 ms)
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the GUI and read its results"
+ * for a chart demo and "Run the CLI" for CLI examples.
  */
 
 #include <stdio.h>

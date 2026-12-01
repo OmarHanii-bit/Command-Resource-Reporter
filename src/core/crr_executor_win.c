@@ -30,6 +30,9 @@
  * 6. Deadlock-Free Anonymous Pipe Redirection:
  *    - Uses PeekNamedPipe during polling to drain child stdout/stderr buffers incrementally,
  *      preventing child process deadlocks when pipe buffers fill up.
+ *
+ * Execution guide: see EXECUTION_GUIDE.md, "Run the CLI" and "What each GUI
+ * graph means" for the measurements produced by this Windows implementation.
  */
 
 #include "crr_platform.h"

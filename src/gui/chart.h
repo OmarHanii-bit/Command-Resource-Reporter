@@ -38,6 +38,8 @@ HWND crr_chart_create(HWND parent, HINSTANCE instance, int control_id,
                       int x, int y, int width, int height);
 void crr_chart_reset_live(HWND chart);
 bool crr_chart_add_live_sample(HWND chart, const crr_chart_live_sample_t *sample);
+/** Forces an immediate repaint so samples held by the redraw throttle are shown. */
+void crr_chart_refresh(HWND chart);
 bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count,
                              double wall_time_threshold_sec, bool custom_threshold);
 

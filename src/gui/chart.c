@@ -807,6 +807,11 @@ bool crr_chart_add_live_sample(HWND chart, const crr_chart_live_sample_t *sample
     return true;
 }
 
+void crr_chart_refresh(HWND chart) {
+    if (!chart || !IsWindow(chart)) return;
+    RedrawWindow(chart, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+}
+
 bool crr_chart_set_benchmark(HWND chart, const crr_metrics_t *runs, size_t count,
                              double wall_time_threshold_sec, bool custom_threshold) {
     if (!chart || !IsWindow(chart) || !runs || count < 2) return false;

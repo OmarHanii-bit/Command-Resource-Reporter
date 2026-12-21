@@ -1670,6 +1670,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                             "Chart Error", MB_OK | MB_ICONERROR);
             }
 
+            /* The live redraw throttle can leave the final samples unpainted on
+               short runs; force a paint so the completed line is visible. */
+            crr_chart_refresh(g_state.hChart);
+
             update_metrics_display(hwnd);
             return 0;
         }

@@ -15,3 +15,6 @@
 tests_out.txt
 results.csv
 *.log
+
+# Office temporary lock files
+~$*

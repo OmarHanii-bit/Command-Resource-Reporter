@@ -10,6 +10,8 @@
 > **Execution guide:** [EXECUTION_GUIDE.md](EXECUTION_GUIDE.md) covers build and run commands, CLI outputs, GUI results, graph legends, screenshots, and a map of every code file.
 >
 > **Change log:** [CHANGES.md](CHANGES.md) summarizes the implemented execution, analysis, GUI dashboard, and documentation improvements.
+>
+> **Presentation & template:** [CRR_Presentation.pptx](docs/presentation/CRR_Presentation.pptx) · [CRR_Presentation.pdf](docs/presentation/CRR_Presentation.pdf) · [slide-by-slide outline](docs/presentation/CRR_Presentation_Outline.md) · [filled course template (DOCX)](docs/templates/CRR_Project_Template_Filled.docx) · [filled course template (PDF)](docs/templates/CRR_Project_Template_Filled.pdf)
 
 ---
 
@@ -49,6 +51,8 @@ The ownership tags at the start of source files map these responsibilities to th
 | MennaAllah Gamal Ali | `692400739` | GUI Front-End Engineer | Win32 GUI, resources, manifest |
 | Basmala Darwish | `692400400` | Test Harness & Workloads | Workload programs and `run_tests.bat` |
 | Habiba Mohamed Omar | `692400714` | QA, Verification & Documentation | Test runner, `README.md`, `REPORT.md` |
+
+The same nine-member roster (names, IDs, groups F1/C1/C4) is carried into the filled course template — [DOCX](docs/templates/CRR_Project_Template_Filled.docx) · [PDF](docs/templates/CRR_Project_Template_Filled.pdf) — and the technical deck — [PPTX](docs/presentation/CRR_Presentation.pptx) · [PDF](docs/presentation/CRR_Presentation.pdf) · [outline](docs/presentation/CRR_Presentation_Outline.md). Grading columns in the template are left blank for the evaluator.
 
 ---
 
@@ -152,7 +156,16 @@ Command Resource Reporter/
 │   ├── capture_gui.ps1             # Reproducible GUI screenshot capture script
 │   └── test_gui_interactions.ps1   # Enter/resize/validation/export-gating/cancel/close assertions against the real GUI
 ├── docs/
-│   └── screenshots/                # GUI screenshots referenced by REPORT.md
+│   ├── screenshots/                # GUI screenshots referenced by REPORT.md
+│   ├── presentation/
+│   │   ├── CRR_Presentation.pptx   # 19-slide technical deck (speaker notes included)
+│   │   ├── CRR_Presentation.pdf    # PDF export of the deck
+│   │   ├── CRR_Presentation_Outline.md  # Slide-by-slide outline, timings, Q&A
+│   │   └── generate_deck.py        # Reproducible python-pptx generator
+│   └── templates/
+│       ├── CRR_Project_Template_Filled.docx  # Course template with the 9-member roster
+│       ├── CRR_Project_Template_Filled.pdf   # PDF export of the filled template
+│       └── generate_template.py    # Reproducible python-docx generator
 ├── .gitignore                      # Excludes bin/, build/, object files and test logs
 └── bin/                            # Compiled binaries (generated on build)
 ```

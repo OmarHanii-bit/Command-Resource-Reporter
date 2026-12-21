@@ -195,7 +195,13 @@ observer, not the target.
 
 In the compact combined layout, benchmark plots use small sparkline-style
 panels so the report remains visible below them. **Expand Chart** shows axes
-and larger plots when you need to inspect graph details.
+and larger plots when you need to inspect graph details. Every plot draws an
+inline legend with a color or marker swatch and label: live CPU/RSS show `raw`
+versus `EMA`, the benchmark wall-time panel shows `measured`, `EMA`, and the
+active limit (`custom` or `batch mean`), and the benchmark heading identifies
+the red circle (`Z outlier`) and purple square (`threshold hit`). The
+self-performance title notes that the bar is the current value and the dark
+tick is the configured limit.
 
 ## 5. Generate GUI screenshots
 

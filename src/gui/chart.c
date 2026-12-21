@@ -218,6 +218,41 @@ static void draw_legend(HDC dc, int x, int y, const legend_item_t *items, size_t
     }
 }
 
+/* True when a threshold can be plotted without flattening the data series. */
+static bool threshold_fits_scale(const double *values, size_t count, double threshold) {
+    if (!values || count == 0 || !isfinite(threshold)) return false;
+    double min_value = values[0];
+    double max_value = values[0];
+    for (size_t i = 1; i < count; ++i) {
+        if (values[i] < min_value) min_value = values[i];
+        if (values[i] > max_value) max_value = values[i];
+    }
+    double padding = (max_value - min_value) * 0.10;
+    if (padding < 0.01) padding = (fabs(max_value) + 1.0) * 0.05;
+    double low = min_value - padding;
+    double high = max_value + padding;
+    if (threshold >= low && threshold <= high) return true;
+    double expanded_low = threshold < low ? threshold : low;
+    double expanded_high = threshold > high ? threshold : high;
+    double expanded_span = expanded_high - expanded_low;
+    return expanded_span > 0.0 && (high - low) / expanded_span >= 0.35;
+}
+
+static void draw_heading_with_markers(HDC dc, RECT client, const char *heading) {
+    draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
+    const legend_item_t marker_legend[] = {
+        { LEGEND_CIRCLE, RGB(220, 38, 38), "Z outlier" },
+        { LEGEND_SQUARE, RGB(124, 58, 237), "threshold hit" }
+    };
+    const size_t marker_legend_count =
+        sizeof(marker_legend) / sizeof(marker_legend[0]);
+    int marker_width = legend_width(dc, marker_legend, marker_legend_count);
+    if (8 + text_width(dc, heading) + 12 + marker_width <= client.right - 10) {
+        draw_legend(dc, client.right - 10 - marker_width, 5,
+                    marker_legend, marker_legend_count);
+    }
+}
+
 static int plot_x(RECT plot, size_t index, size_t count) {
     int width = plot.right - plot.left;
     if (count < 2 || width <= 0) return plot.left + width / 2;
@@ -276,7 +311,8 @@ static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
                       const bool *outliers, const bool *threshold_hits,
                       size_t count, double threshold, bool show_threshold,
                       COLORREF primary_color,
-                      const legend_item_t *legend, size_t legend_count) {
+                      const legend_item_t *legend, size_t legend_count,
+                      bool limit_scale_to_data) {
     /* Compact panels preserve a visible sparkline when the report shares the pane. */
     int area_height = area.bottom - area.top;
     if (count == 0 || area.right - area.left < 140 || area_height < 38) return;
@@ -311,9 +347,30 @@ static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
             if (secondary[i] > max_value) max_value = secondary[i];
         }
     }
+    bool threshold_visible = false;
     if (show_threshold) {
-        if (threshold < min_value) min_value = threshold;
-        if (threshold > max_value) max_value = threshold;
+        if (!limit_scale_to_data) {
+            if (threshold < min_value) min_value = threshold;
+            if (threshold > max_value) max_value = threshold;
+            threshold_visible = true;
+        } else {
+            double data_padding = (max_value - min_value) * 0.10;
+            if (data_padding < 0.01) data_padding = (fabs(max_value) + 1.0) * 0.05;
+            double low = min_value - data_padding;
+            double high = max_value + data_padding;
+            if (threshold >= low && threshold <= high) {
+                threshold_visible = true;
+            } else {
+                double expanded_low = threshold < low ? threshold : low;
+                double expanded_high = threshold > high ? threshold : high;
+                double expanded_span = expanded_high - expanded_low;
+                if (expanded_span > 0.0 && (high - low) / expanded_span >= 0.35) {
+                    min_value = expanded_low;
+                    max_value = expanded_high;
+                    threshold_visible = true;
+                }
+            }
+        }
     }
     double padding = (max_value - min_value) * 0.10;
     if (padding < 0.01) padding = (fabs(max_value) + 1.0) * 0.05;
@@ -366,7 +423,7 @@ static void draw_plot(HDC dc, RECT area, const char *title, const char *unit,
                     RGB(234, 88, 12), 2, false);
     }
 
-    if (show_threshold) {
+    if (show_threshold && threshold_visible) {
         HPEN threshold_pen = CreatePen(PS_DASH, 1, RGB(71, 85, 105));
         if (threshold_pen) {
             old_pen = SelectObject(dc, threshold_pen);
@@ -515,29 +572,17 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
     if (state->benchmark_mode && state->run_count > 1) {
         char heading[128];
         snprintf(heading, sizeof(heading), "Benchmark n=%zu", state->run_count);
-        draw_text(dc, 8, 5, heading, RGB(31, 41, 55));
-
-        const legend_item_t marker_legend[] = {
-            { LEGEND_CIRCLE, RGB(220, 38, 38), "Z outlier" },
-            { LEGEND_SQUARE, RGB(124, 58, 237), "threshold hit" }
-        };
-        const size_t marker_legend_count =
-            sizeof(marker_legend) / sizeof(marker_legend[0]);
-        int marker_width = legend_width(dc, marker_legend, marker_legend_count);
-        if (8 + text_width(dc, heading) + 12 + marker_width <= client.right - 10) {
-            draw_legend(dc, client.right - 10 - marker_width, 5,
-                        marker_legend, marker_legend_count);
-        }
+        draw_heading_with_markers(dc, client, heading);
 
         const legend_item_t wall_legend_custom[] = {
             { LEGEND_LINE, RGB(37, 99, 235), "measured" },
             { LEGEND_LINE, RGB(234, 88, 12), "EMA" },
-            { LEGEND_DASHED, RGB(71, 85, 105), "limit (custom)" }
+            { LEGEND_DASHED, RGB(71, 85, 105), "custom limit" }
         };
         const legend_item_t wall_legend_mean[] = {
             { LEGEND_LINE, RGB(37, 99, 235), "measured" },
             { LEGEND_LINE, RGB(234, 88, 12), "EMA" },
-            { LEGEND_DASHED, RGB(71, 85, 105), "limit (batch mean)" }
+            { LEGEND_DASHED, RGB(71, 85, 105), "batch mean" }
         };
         const legend_item_t cpu_legend[] = {
             { LEGEND_LINE, RGB(22, 163, 74), "per run" }
@@ -559,38 +604,34 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
                   state->wall_times, state->ema, state->z_scores, state->outliers,
                   state->threshold_hits, state->run_count,
                   state->wall_time_threshold, true, RGB(37, 99, 235),
-                  wall_legend, wall_legend_count);
+                  wall_legend, wall_legend_count, false);
         panel.top += panel_height;
         panel.bottom += panel_height;
 
         draw_plot(dc, panel, "CPU utilization (%)", "%", state->cpu_utilization,
                   NULL, NULL, NULL, NULL, state->run_count, 0.0, false,
                   RGB(22, 163, 74), cpu_legend,
-                  sizeof(cpu_legend) / sizeof(cpu_legend[0]));
+                  sizeof(cpu_legend) / sizeof(cpu_legend[0]), false);
         panel.top += panel_height;
         panel.bottom += panel_height;
         draw_plot(dc, panel, "Peak RSS (MiB)", "MiB", state->rss_mib, NULL,
                   NULL, NULL, NULL, state->run_count, 0.0, false,
                   RGB(124, 58, 237), rss_legend,
-                  sizeof(rss_legend) / sizeof(rss_legend[0]));
+                  sizeof(rss_legend) / sizeof(rss_legend[0]), false);
         draw_self_dashboard(dc, client, &state->last_live);
     } else {
-        draw_text(dc, 8, 5, "Live target: CPU and RSS (latest 120 samples)",
-                  RGB(31, 41, 55));
-
-        const legend_item_t cpu_legend[] = {
-            { LEGEND_LINE, RGB(37, 99, 235), "raw" },
-            { LEGEND_LINE, RGB(234, 88, 12), "EMA" }
-        };
-        const legend_item_t rss_legend[] = {
-            { LEGEND_LINE, RGB(22, 163, 74), "raw" },
-            { LEGEND_LINE, RGB(234, 88, 12), "EMA" }
-        };
+        draw_heading_with_markers(dc, client, "Live target (120)");
 
         double cpu[CRR_CHART_LIVE_CAPACITY];
         double ema[CRR_CHART_LIVE_CAPACITY];
         double rss[CRR_CHART_LIVE_CAPACITY];
         double rss_ema[CRR_CHART_LIVE_CAPACITY];
+        double cpu_z[CRR_CHART_LIVE_CAPACITY] = {0.0};
+        double rss_z[CRR_CHART_LIVE_CAPACITY] = {0.0};
+        bool cpu_outliers[CRR_CHART_LIVE_CAPACITY] = {false};
+        bool rss_outliers[CRR_CHART_LIVE_CAPACITY] = {false};
+        bool cpu_hit_markers[CRR_CHART_LIVE_CAPACITY] = {false};
+        bool rss_hit_markers[CRR_CHART_LIVE_CAPACITY] = {false};
         size_t count = state->live_count;
         size_t first = state->live_count == CRR_CHART_LIVE_CAPACITY
             ? state->live_next : 0;
@@ -599,23 +640,75 @@ static void draw_chart(HWND hwnd, chart_state_t *state) {
             cpu[i] = state->live[index].target_cpu_pct;
             ema[i] = state->live[index].target_cpu_ema_pct;
             rss[i] = (double)state->live[index].target_rss_bytes / BYTES_PER_MIB;
-            rss_ema[i] = state->live[index].target_rss_ema_bytes / BYTES_PER_MIB;
+            rss_ema[i] = (double)state->live[index].target_rss_ema_bytes / BYTES_PER_MIB;
         }
+
+        double cpu_limit = state->last_live.target_cpu_limit_pct;
+        double rss_limit = state->last_live.target_rss_limit_mib;
+        bool cpu_z_valid = false;
+        bool rss_z_valid = false;
+        if (count > 0) {
+            cpu_z_valid = crr_detect_zscore_outliers(cpu, count, CHART_ZSCORE_CUTOFF,
+                                                     cpu_z, cpu_outliers) == 0;
+            rss_z_valid = crr_detect_zscore_outliers(rss, count, CHART_ZSCORE_CUTOFF,
+                                                     rss_z, rss_outliers) == 0;
+            bool cpu_hits[CRR_CHART_LIVE_CAPACITY];
+            bool rss_hits[CRR_CHART_LIVE_CAPACITY];
+            if (crr_detect_threshold(cpu, count, cpu_limit, cpu_hits) == 0) {
+                cpu_hit_markers[count - 1] = cpu_hits[count - 1];
+            }
+            if (crr_detect_threshold(rss, count, rss_limit, rss_hits) == 0) {
+                rss_hit_markers[count - 1] = rss_hits[count - 1];
+            }
+        }
+
+        char cpu_limit_label[64];
+        char rss_limit_label[64];
+        if (threshold_fits_scale(cpu, count, cpu_limit)) {
+            snprintf(cpu_limit_label, sizeof(cpu_limit_label),
+                     "limit %.0f%%", cpu_limit);
+        } else {
+            snprintf(cpu_limit_label, sizeof(cpu_limit_label),
+                     "limit %.0f%% (off-scale)", cpu_limit);
+        }
+        if (threshold_fits_scale(rss, count, rss_limit)) {
+            snprintf(rss_limit_label, sizeof(rss_limit_label),
+                     "limit %.0f MiB", rss_limit);
+        } else {
+            snprintf(rss_limit_label, sizeof(rss_limit_label),
+                     "limit %.0f (off-scale)", rss_limit);
+        }
+        const legend_item_t cpu_legend[] = {
+            { LEGEND_LINE, RGB(37, 99, 235), "raw" },
+            { LEGEND_LINE, RGB(234, 88, 12), "EMA" },
+            { LEGEND_DASHED, RGB(71, 85, 105), cpu_limit_label }
+        };
+        const legend_item_t rss_legend[] = {
+            { LEGEND_LINE, RGB(22, 163, 74), "raw" },
+            { LEGEND_LINE, RGB(234, 88, 12), "EMA" },
+            { LEGEND_DASHED, RGB(71, 85, 105), rss_limit_label }
+        };
 
         int plot_top = 25;
         int plot_bottom = client.bottom - 78;
         int panel_height = (plot_bottom - plot_top) / 2;
         RECT panel = { 5, plot_top, client.right - 5, plot_top + panel_height };
-        draw_plot(dc, panel, "Target CPU (%)", "%",
-                  cpu, ema, NULL, NULL, NULL, count, 0.0, false,
+        draw_plot(dc, panel, "CPU (%)", "%",
+                  cpu, ema,
+                  cpu_z_valid ? cpu_z : NULL,
+                  cpu_z_valid ? cpu_outliers : NULL,
+                  cpu_hit_markers, count, cpu_limit, true,
                   RGB(37, 99, 235), cpu_legend,
-                  sizeof(cpu_legend) / sizeof(cpu_legend[0]));
+                  sizeof(cpu_legend) / sizeof(cpu_legend[0]), true);
         panel.top += panel_height;
         panel.bottom += panel_height;
-        draw_plot(dc, panel, "Target current RSS (MiB)", "MiB",
-                  rss, rss_ema, NULL, NULL, NULL, count, 0.0, false,
+        draw_plot(dc, panel, "RSS (MiB)", "MiB",
+                  rss, rss_ema,
+                  rss_z_valid ? rss_z : NULL,
+                  rss_z_valid ? rss_outliers : NULL,
+                  rss_hit_markers, count, rss_limit, true,
                   RGB(22, 163, 74), rss_legend,
-                  sizeof(rss_legend) / sizeof(rss_legend[0]));
+                  sizeof(rss_legend) / sizeof(rss_legend[0]), true);
         draw_self_dashboard(dc, client, &state->last_live);
     }
     EndPaint(hwnd, &paint);

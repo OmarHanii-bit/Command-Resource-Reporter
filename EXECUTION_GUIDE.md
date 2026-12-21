@@ -99,7 +99,7 @@ Example JSON and CSV reports:
 
 ## 3. Understand the three benchmark algorithms
 
-The algorithms consume repeated wall-time samples in execution order.
+The algorithms consume repeated wall-time samples in execution order. The GUI live chart also applies the same EMA, Z-score, and threshold logic to its rolling 120-sample CPU/RSS window; those transient markers are described in section 4.
 
 | Algorithm | Formula and output | How to interpret it |
 | :--- | :--- | :--- |
@@ -171,21 +171,28 @@ pane shows the completed-run graphs above the benchmark report.
 
 | Graph / indicator | Data shown | Color and decision rule |
 | :--- | :--- | :--- |
-| Live target CPU | CPU utilization samples during execution | Blue = raw interval CPU; orange = EMA with alpha `0.30` |
-| Live target memory | Current root-process resident working set over time | Green = raw RSS; orange = EMA with alpha `0.30`; displayed in MiB |
+| Live target CPU | CPU utilization samples during execution | Blue = raw interval CPU; orange = EMA with alpha `0.30`; dashed line = configured CPU warning limit (omitted with an `(off-scale)` label when far from the data); red circle = live-window Z-score outlier (`\|z\| >= 2`); purple square = latest sample at/above the limit |
+| Live target memory | Current root-process resident working set over time | Green = raw RSS; orange = EMA with alpha `0.30`; dashed line = configured RSS warning limit when on scale; red circle = live-window Z-score outlier (`\|z\| >= 2`); purple square = latest sample at/above the limit; displayed in MiB |
 | Live self-performance gauges | CRR process CPU and current RSS while supervising | Red when CRR CPU or current RSS is above its configured limit (defaults: 5% / 128 MiB) |
 | Benchmark wall time | One measured duration per completed run, EMA, and configured threshold | Blue = measurements; orange = EMA; dashed line = custom limit or mean; red circle = `|z| >= 2`; purple square = at/above the selected threshold |
 | Benchmark CPU | Target CPU utilization per run | Green line |
 | Benchmark peak RSS | Target peak resident working set per run | Purple line |
 
 The live chart keeps at most 120 samples in a fixed-size ring. CPU and RSS
-each display raw samples alongside an incremental EMA. The target CPU warning
-defaults to **above 80% of one core**; current root-process RSS defaults to
-`HIGH` above **512 MiB**. The self-performance gauges default to **5% CPU**
-and **128 MiB current RSS**. All four limits can be changed through
-**Analysis Settings...**; the GUI's wall-time threshold is configurable there
-as well. The chart and live status are monitoring views; the final text report
-keeps its established metrics and schema.
+each display raw samples alongside an incremental EMA. The same 120-sample
+window is also passed to `crr_detect_zscore_outliers()` (cutoff `|z| >= 2`, red
+circles) and `crr_detect_threshold()` against the configured target CPU/RSS
+warning limits (dashed limit line, purple square on the latest sample when
+at/above the limit). These live indicators are transient and separate from the
+completed-run benchmark analysis. The target CPU warning defaults to **above
+80% of one core**; current root-process RSS defaults to `HIGH` above
+**512 MiB**. If a configured limit is too far from the current data range to
+plot without flattening the series, the dashed line is omitted and the legend
+shows `(off-scale)`. The self-performance gauges default to **5% CPU** and
+**128 MiB current RSS**. All four limits can be changed through **Analysis
+Settings...**; the GUI's wall-time threshold is configurable there as well. The
+chart and live status are monitoring views; the final text report keeps its
+established metrics and schema.
 
 The GUI's CRR CPU percentage is CRR process CPU time divided by the total
 supervised target wall time. The CLI reports its own CPU and peak RSS after
@@ -196,12 +203,13 @@ observer, not the target.
 In the compact combined layout, benchmark plots use small sparkline-style
 panels so the report remains visible below them. **Expand Chart** shows axes
 and larger plots when you need to inspect graph details. Every plot draws an
-inline legend with a color or marker swatch and label: live CPU/RSS show `raw`
-versus `EMA`, the benchmark wall-time panel shows `measured`, `EMA`, and the
-active limit (`custom` or `batch mean`), and the benchmark heading identifies
-the red circle (`Z outlier`) and purple square (`threshold hit`). The
-self-performance title notes that the bar is the current value and the dark
-tick is the configured limit.
+inline legend with a color or marker swatch and label: live CPU/RSS show `raw`,
+`EMA`, and `limit …` (with `(off-scale)` when the limit is not drawn), the
+benchmark wall-time panel shows `measured`, `EMA`, and `custom limit` or
+`batch mean`, and the heading of both chart modes identifies the red circle
+(`Z outlier`) and purple square (`threshold hit`). The self-performance title
+notes that the bar is the current value and the dark tick is the configured
+limit.
 
 ## 5. Generate GUI screenshots
 
@@ -219,7 +227,7 @@ The script saves PNGs to `docs\screenshots\`:
 | `02_gui_results.png` | Single-run graph, metrics, and text report |
 | `03_gui_benchmark.png` | Three-run comparison graph, statistics, and report |
 | `04_gui_launch_failure.png` | Missing command is reported as a launch failure |
-| `05_gui_live_chart.png` | Live target raw/EMA CPU and RSS with self-performance gauges |
+| `05_gui_live_chart.png` | Live target raw/EMA CPU and RSS with limit line, Z/hit markers, and self-performance gauges |
 | `06_gui_benchmark_chart.png` | Expanded completed-run comparison graph |
 
 These are screenshots of actual executions, not illustrative/mock data. The

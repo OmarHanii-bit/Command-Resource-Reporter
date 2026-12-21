@@ -494,7 +494,7 @@ def slide_glance(prs):
             "Human table, RFC 8259 JSON, RFC 4180 CSV",
             "N-run mean, min, max, sample stddev",
             "EMA, Z-score, and threshold analysis",
-            "Live GUI chart with raw + EMA series",
+            "Live GUI: raw/EMA, Z outliers, limit hits",
             "Analysis on stderr; reports stay parseable",
         ]),
     ]
@@ -996,7 +996,7 @@ def slide_algorithms_product(prs):
         ["Surface", "Stats", "EMA", "Z", "Thr.", "What the user sees"],
         ["CLI  -n N", "✓", "—", "—", "—", "Mean / min / max / stddev table"],
         ["CLI  --analyze", "✓", "✓", "✓", "✓", "Per-run EMA, Z-score, outlier, threshold on stderr"],
-        ["GUI live dashboard", "—", "✓", "—", "—", "Raw + EMA CPU/RSS, 120-sample ring buffer"],
+        ["GUI live dashboard", "—", "✓", "✓", "✓", "Raw + EMA CPU/RSS, limit line, live Z outliers, latest hit"],
         ["GUI Benchmark Lab", "✓", "✓", "✓", "✓", "Raw line, EMA, red outliers, purple threshold hits"],
         ["CPU / RSS limits", "—", "—", "—", "✓", "Live and completed-run OVER / HIGH warnings"],
         ["CRR self-performance", "—", "—", "—", "✓", "CRR CPU/RSS gauges, separate from target"],
@@ -1032,9 +1032,12 @@ def slide_algorithms_product(prs):
 
     add_notes(slide,
               "This matrix prevents a common overclaim: not every algorithm runs on every surface. The live "
-              "dashboard uses EMA only. The Benchmark Lab uses all four. The CLI --analyze path uses all "
-              "four and writes to stderr so JSON/CSV stay parseable. CPU/RSS limits are threshold checks, "
-              "not Z-score or EMA. The sample table is from the verified run used elsewhere in the report.")
+              "dashboard applies EMA, Z-score, and threshold to its rolling 120-sample CPU/RSS window: raw + EMA "
+              "lines, a dashed limit line when on scale, red circles for window outliers, and a purple square on "
+              "the latest at/above-limit sample. The Benchmark Lab uses all four on completed runs. The CLI "
+              "--analyze path uses all four and writes to stderr so JSON/CSV stay parseable. CPU/RSS limits are "
+              "threshold checks; the CRR self-performance panel uses threshold gauges only. The sample table is "
+              "from the verified run used elsewhere in the report.")
 
 
 def slide_gui(prs):
@@ -1069,7 +1072,7 @@ def slide_gui(prs):
         ("2", "Timeout / repeat count; Job Object and capture toggles"),
         ("3", "Run, Cancel, Clear, Expand Chart, Analysis Settings"),
         ("4", "12-row metrics ListView; benchmark rows switch to stats"),
-        ("5", "Live raw + EMA CPU/RSS; 120-sample ring buffer"),
+        ("5", "Live raw + EMA CPU/RSS, limit line, Z/hit markers"),
         ("6", "Child output + full report; JSON / CSV / Copy Report"),
     ]
     y = 1.80

@@ -80,12 +80,12 @@
 
 ### 11. Algorithms in the product — Same math, different surfaces. (0:40)
 - **Visual:** usage matrix; sample `--analyze` stderr table (5 runs, EMA, Z-score, outlier, threshold); "Why stderr?" card.
-- **Say:** Do not claim every algorithm runs everywhere: live dashboard uses EMA only; Benchmark Lab uses all four; CLI `-n` uses descriptive stats; `--analyze` uses all four and writes diagnostics to **stderr** so JSON/CSV stay parseable. CPU/RSS limits and CRR self-performance are threshold checks only.
+- **Say:** Do not claim every algorithm runs everywhere: the live dashboard applies EMA, Z-score, and threshold to its rolling 120-sample CPU/RSS window (raw + EMA lines, dashed limit line, red outlier circles, purple latest-hit square); Benchmark Lab uses all four on completed runs; CLI `-n` uses descriptive stats; `--analyze` uses all four and writes diagnostics to **stderr** so JSON/CSV stay parseable. CPU/RSS warning limits and CRR self-performance use threshold checks.
 - **Shared code:** GUI calls the same `crr_compute_ema()`, `crr_detect_zscore_outliers()`, `crr_detect_threshold()` routines as the CLI.
 
 ### 12. GUI · Control panel — A live dashboard over the same C core. (1:00)
 - **Visual:** screenshot `docs/screenshots/03_gui_benchmark.png` with six margin callouts and legend.
-- **Point at:** (1) command/working directory/presets, (2) timeout/repeat/tree/capture, (3) Run/Cancel/Clear/Expand/Analysis Settings, (4) 12-row metrics ListView, (5) live raw + EMA CPU/RSS chart (120-sample ring buffer), (6) child output + full report + JSON/CSV/Copy Report.
+- **Point at:** (1) command/working directory/presets, (2) timeout/repeat/tree/capture, (3) Run/Cancel/Clear/Expand/Analysis Settings, (4) 12-row metrics ListView, (5) live raw + EMA CPU/RSS chart (120-sample ring buffer, limit line, Z/hit markers), (6) child output + full report + JSON/CSV/Copy Report.
 - **Say:** Every control drives the real executor; the screenshot is reproducible via `tools\capture_gui.ps1`.
 
 ### 13. GUI · Responsiveness & safety — The UI thread never waits on the child. (0:40)
@@ -135,7 +135,7 @@
 | Why not a blocking `ReadFile` on the pipes? | A 4 KB pipe buffer fills and the child blocks on write while the parent waits. `PeekNamedPipe` drains in the polling loop even when no sink is attached. |
 | Why two-pass stddev? | Avoids catastrophic cancellation in `Σx² − (Σx)²/N`; pass 1 computes μ, pass 2 sums squared deviations. `N−1` is Bessel's correction. |
 | Why is analysis written to stderr? | Diagnostics stay separate from machine-readable JSON/CSV on stdout or `-o`; the exit status still reflects the child, not a warning. |
-| Does the GUI reimplement the algorithms? | No — it calls the same `crr_stats.c` routines as the CLI. The live chart uses EMA; Benchmark Lab uses all four. |
+| Does the GUI reimplement the algorithms? | No — it calls the same `crr_stats.c` routines as the CLI. The live chart uses EMA, Z-score, and threshold on its rolling 120-sample CPU/RSS window; Benchmark Lab uses all four. |
 | Is `cpu_utilization` > 100% a bug? | No. It is aggregate tree CPU divided by wall time; multiple concurrent descendants can exceed 100%. |
 | Is commit the same as RSS? | No. RSS is resident physical memory (`PeakWorkingSetSize`); commit is virtual/pagefile-backed (`PeakJobMemoryUsed`). CRR reports both. |
 | What about POSIX? | A fallback executor exists but is not built or validated for this submission and reports a reduced metric set. Windows is the full path. |

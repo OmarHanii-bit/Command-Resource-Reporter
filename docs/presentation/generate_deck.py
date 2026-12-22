@@ -454,6 +454,10 @@ def slide_title(prs):
                 [{"text": "Real output from the shipped CLI, not a mockup.",
                   "size": 7.8, "color": SOFT, "align": PP_ALIGN.RIGHT}])
 
+    add_textbox(slide, 0.96, 6.60, 10.5, 0.22,
+                [{"text": "Repository: github.com/OmarHanii-bit/Command-Resource-Reporter",
+                  "size": 8.2, "color": CYAN}])
+
     add_textbox(slide, 0.96, 6.92, 6.0, 0.22,
                 [{"text": "Fall 2026  ·  Systems Group Project Team", "size": 8.2,
                   "color": SOFT}])
@@ -466,7 +470,8 @@ def slide_title(prs):
               "memory, I/O, and process-tree activity it consumed. It is written in pure C11 and ships "
               "both a CLI and a native Win32 GUI. The numbers on the right are from a real run of "
               "bin\\cpu_burn.exe 300. The deck follows the same structure as REPORT.md: problem, "
-              "requirements, architecture, implementation, GUI, testing, build/run, limitations.")
+              "requirements, architecture, implementation, GUI, testing, build/run, limitations. "
+              "The public repository is github.com/OmarHanii-bit/Command-Resource-Reporter.")
 
 
 def slide_glance(prs):

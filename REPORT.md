@@ -3,6 +3,8 @@
 **Language Specification**: Pure C Programming Language (ISO/IEC 9899:2011 - C11)  
 **Project Category**: Intermediate Systems Programming Tool  
 
+> **Repository:** [github.com/OmarHanii-bit/Command-Resource-Reporter](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
+>
 > For step-by-step build/run commands, output interpretation, GUI graphs, and the complete source-file map, see [EXECUTION_GUIDE.md](EXECUTION_GUIDE.md).
 >
 > For a concise summary of project changes and GUI improvements, see [CHANGES.md](CHANGES.md).
@@ -19,6 +21,7 @@
 - **Course Code**: CSC4041
 - **Course Name**: Advanced Systems Programming & Operating Systems Interfaces
 - **Term**: Fall Semester 2026
+- **Project Repository**: [github.com/OmarHanii-bit/Command-Resource-Reporter](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
 
 ### 1.2 Team Structure and Member Responsibilities
 Per course specifications, the project team consists of 9 members with divided responsibilities across architecture, kernel programming, algorithms, user interfaces, quality assurance, and documentation:

@@ -4,7 +4,16 @@ This guide explains how to build and run CRR, how to read its terminal and GUI
 results, what each chart displays, and where every implementation file fits.
 The source-file comments link here for the end-to-end workflow.
 
+**Repository:** [github.com/OmarHanii-bit/Command-Resource-Reporter](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
+
 ## 1. Build the project
+
+Clone the repository and open its root:
+
+```cmd
+git clone https://github.com/OmarHanii-bit/Command-Resource-Reporter.git
+cd Command-Resource-Reporter
+```
 
 Open Windows Command Prompt or PowerShell in the repository root. The Windows
 build requires MinGW-w64 GCC and `windres` on `PATH`.

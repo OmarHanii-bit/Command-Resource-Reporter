@@ -3,6 +3,8 @@
 This file summarizes the changes and improvements included in the current
 Command Resource Reporter (CRR) project.
 
+**Repository:** [github.com/OmarHanii-bit/Command-Resource-Reporter](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
+
 ## Current project — 2026-12-01
 
 ### Execution and reporting

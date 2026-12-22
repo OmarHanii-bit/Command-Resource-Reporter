@@ -2,6 +2,7 @@
 
 **CSC4041 · Systems Programming · Intermediate Systems Project · Project 98 · Fall 2026**
 
+- **Repository:** https://github.com/OmarHanii-bit/Command-Resource-Reporter
 - **Deck:** `docs/presentation/CRR_Presentation.pptx` (19 slides, 16:9, speaker notes on every slide)
 - **PDF:** `docs/presentation/CRR_Presentation.pdf`
 - **Generator:** `python docs/presentation/generate_deck.py` (requires `python-pptx`; export the PDF with PowerPoint)

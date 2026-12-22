@@ -4,9 +4,12 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20tested%20%7C%20POSIX%20unvalidated-blue.svg)](https://en.wikipedia.org/wiki/Microsoft_Windows)
 [![Build](https://img.shields.io/badge/Build-GCC%20%7C%20Make-success.svg)](#building-the-project)
 [![Tests](https://img.shields.io/badge/Tests-98%2F98%20Passing-brightgreen.svg)](#testing-and-validation)
+[![Repository](https://img.shields.io/badge/Repository-GitHub-181717.svg?logo=github)](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
 
 > **Systems Programming Tool (Intermediate Level)**: A systems utility implemented strictly in the **C Programming Language** that executes commands and reports operating-system measurements, including elapsed wall time, user and kernel CPU time, CPU utilization, peak resident set size (Peak Working Set / Max RSS), total page faults, file/device I/O counters, and recursive child process accounting via Windows Job Objects.
 
+> **Source repository:** [github.com/OmarHanii-bit/Command-Resource-Reporter](https://github.com/OmarHanii-bit/Command-Resource-Reporter)
+>
 > **Execution guide:** [EXECUTION_GUIDE.md](EXECUTION_GUIDE.md) covers build and run commands, CLI outputs, GUI results, graph legends, screenshots, and a map of every code file.
 >
 > **Change log:** [CHANGES.md](CHANGES.md) summarizes the implemented execution, analysis, GUI dashboard, and documentation improvements.
@@ -181,6 +184,12 @@ Command Resource Reporter/
 ---
 
 ## 6. Building the Project
+
+### Clone the Repository
+```cmd
+git clone https://github.com/OmarHanii-bit/Command-Resource-Reporter.git
+cd Command-Resource-Reporter
+```
 
 ### Option A: Using the Windows Batch Script (Recommended)
 From PowerShell or Command Prompt in the project root:
